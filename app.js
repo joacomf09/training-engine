@@ -3,7 +3,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.5.2';
+export const APP_VERSION = '0.5.3';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);

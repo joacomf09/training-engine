@@ -15,7 +15,7 @@ vm.runInNewContext(readFileSync(new URL('./sw.js',import.meta.url),'utf8'), {
   URL,Request,Response,
   self:{registration:{scope},clients:{claim(){}},skipWaiting(){activated=true},
     addEventListener(name,fn){handlers[name]=fn}},
-  caches:{open:async()=>cache,keys:async()=>['training-engine-v5','otra-app-v1','training-engine-v7'],
+  caches:{open:async()=>cache,keys:async()=>['training-engine-v5','otra-app-v1','training-engine-v8'],
     delete:async k=>deleted.push(k)},
   fetch:async()=>{throw Error('offline')}
 });
@@ -31,7 +31,7 @@ await dispatch('install');
 assert.equal(activated,true);
 await dispatch('activate');
 assert.deepEqual(deleted,['training-engine-v5']);
-for (const path of ['app.js','engine.js','body.js','charts.js','manifest.webmanifest','index.html'])
+for (const path of ['app.js','engine.js','body.js','atlas.webp','charts.js','manifest.webmanifest','index.html'])
   assert.equal(await dispatch('fetch',path),scope+path);
 assert.equal(await dispatch('fetch','?v=0.5.1'),scope+'index.html');
 assert.equal(dispatch('fetch','version.json?t=123'),undefined);

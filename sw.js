@@ -1,7 +1,7 @@
 // Cada versión instala una copia completa antes de retirar la anterior.
-const C = 'training-engine-v7';
+const C = 'training-engine-v8';
 const shell = [
-  'index.html', 'app.js', 'engine.js', 'body.js', 'charts.js', 'manifest.webmanifest',
+  'index.html', 'app.js', 'engine.js', 'body.js','atlas.webp', 'charts.js', 'manifest.webmanifest',
   'fonts/chakra-petch-latin-600-normal.woff2', 'fonts/chakra-petch-latin-700-normal.woff2',
   'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-600-normal.woff2',
   'fonts/inter-latin-700-normal.woff2', 'icon-180.png', 'icon-192.png', 'icon-512.png'
