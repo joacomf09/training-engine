@@ -541,12 +541,16 @@ export function swimWeek(state, ws) {
 // (máquina, polea, máquina de discos, Smith), también gimnasio. No se convierte kg ↔ lb: 'lb' es por lado
 // y 'placas' no tiene equivalencia, así que no representan la misma magnitud que 'kg'.
 const GYM_BOUND = new Set(['maquina', 'polea', 'disco', 'smith']);
-export function ctxKey(state, exId, unit, gymId) {
-  const ex = exInfo(state, exId);
-  return GYM_BOUND.has(ex.equip) ? `${unit}@${gymId || '?'}` : String(unit);
+// Los registros antiguos conservan su clave original sin máquina asignada.
+export function machineFor(state, exId, gymId = state.settings.activeGym) {
+  return gymBound(state, exId) ? state.exPrefs[exId]?.machines?.[gymId] || '' : '';
 }
-export const setKey = (state, s) => ctxKey(state, s.exId, s.unit, s.gymId);
-export const currentKey = (state, exId) => ctxKey(state, exId, exInfo(state, exId).unit, state.settings.activeGym);
+export function ctxKey(state, exId, unit, gymId, machine = '') {
+  const ex = exInfo(state, exId);
+  return GYM_BOUND.has(ex.equip) ? `${unit}@${gymId || '?'}${machine ? '#' + encodeURIComponent(machine) : ''}` : String(unit);
+}
+export const setKey = (state, s) => ctxKey(state, s.exId, s.unit, s.gymId, s.machine);
+export const currentKey = (state, exId) => ctxKey(state, exId, exInfo(state, exId).unit, state.settings.activeGym, machineFor(state, exId));
 export const gymBound = (state, exId) => GYM_BOUND.has(exInfo(state, exId).equip);
 // Contextos con historial para un ejercicio, para avisar cuando el actual no tiene datos pero otro sí.
 export function contexts(state, exId) {
@@ -612,6 +616,9 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   const prevRef = { load: top, reps: maxReps, rir: prevBest?.rir ?? null, date: last.date };
   const painHold = painRepeated(xs);
   const out = r => ({ ...r, prev: prevRef, focus: r.focus ?? (r.load != null && r.load !== top ? 'load' : r.reps != null && r.reps > maxReps ? 'reps' : null), painHold });
+  // Este bloqueo precede tanto al AMRAP como a la progresión ordinaria.
+  if (painHold) return out({ load: top, reps: maxReps, rir: Math.max(1, target),
+    kind: 'molestia', focus: null, why: 'Molestias en al menos 2 de las últimas 3 sesiones. Se pausa la progresión. Revisá el ejercicio antes de seguir.' });
   if (item.amrap || item.hi == null) {
     return out({ load: top, reps: maxReps + 1, rir: 0, kind: 'superar', why: `Al fallo: la última vez ${maxReps} reps con ${fmt(top)}. Buscá ${maxReps + 1}.` });
   }
@@ -619,8 +626,6 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   const allAtTop = last.sets.length >= needed && last.sets.every(s => (+s.load || 0) === top && +s.reps >= item.hi);
   const minRir = Math.min(...last.sets.map(s => (s.rir == null ? target : +s.rir)));
   if (allAtTop && minRir >= target) {
-    // 0.5.0: con molestias repetidas no se propone subir (brief p. 11, punto 05).
-    if (painHold) return out({ load: top, reps: item.hi, rir: target, kind: 'molestia', focus: null, why: `Llegaste al tope con ${fmt(top)}, pero anotaste molestias en 2 de las últimas 3 sesiones: no propongo subir. Revisalo con Cayo.` });
     const next = nextLoadUp(state, exId, top);
     const jump = top > 0 ? (next - top) / top : 0;
     return out({ load: next, reps: item.lo, rir: target, kind: 'subir', why: `Llegaste a ${item.hi} en todas las series con ${fmt(top)}: subí a ${fmt(next)} y empezá en ${item.lo}.`,
@@ -648,7 +653,9 @@ export function painRepeated(xs) { return xs.slice(-3).filter(x => x.sets.some(s
 // Nunca sube por una sola serie buena; si quedó bajo el rango o más cerca del fallo que el objetivo,
 // ofrece mantener o bajar un paso y explica por qué.
 export function intraSuggestion(state, exId, item = {}, sessionId) {
-  const done = state.sets.filter(s => s.sessionId === sessionId && s.exId === exId && !s.warmup).sort((a, b) => a.seq - b.seq);
+  if (painRepeated(exposures(state, exId).filter(x => x.sessionId !== sessionId))) return null;
+  const key = currentKey(state, exId);
+  const done = state.sets.filter(s => s.sessionId === sessionId && s.exId === exId && !s.warmup && setKey(state, s) === key).sort((a, b) => a.seq - b.seq);
   const last = done.at(-1); if (!last) return null;
   const target = item.rir ?? 1;
   const underRange = item.lo != null && +last.reps < item.lo;
@@ -797,10 +804,10 @@ export function verifyBackup(events) {
 export function exportCSV(state) {
   const q = v => { const t = String(v ?? ''); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const gyms = Object.fromEntries(state.settings.gyms.map(g => [g.id, g.name]));
-  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida'].join(',')];
+  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina'].join(',')];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
     const se = state.sessions[s.sessionId];
-    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0].map(q).join(','));
+    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || ''].map(q).join(','));
   }
   return rows.join('\n') + '\n';
 }

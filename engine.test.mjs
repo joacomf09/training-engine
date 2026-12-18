@@ -516,4 +516,33 @@ ok('0.5 meta por ejercicio: 135 de 150 con las mismas reps = 90 %', () => {
   assert.equal(g.best, 135); assert.equal(g.pct, 90);
 });
 
-console.log('\nTodas las pruebas OK');
+ok('0.5.1 molestias repetidas bloquean +1, AMRAP y ajustes intra', () => {
+  const st = E.replay(['a','b','c'].flatMap((id,i) => {
+    const date = '2027-01-0' + (i+1);
+    return [sess(id,date), set(id,date,'prensa',120,10,1,{pain:'rodilla'})];
+  }));
+  for (const amrap of [true,false]) {
+    const s = E.suggestion(st,'prensa',{lo:10,hi:12,sets:4,rir:1,amrap},{excludeSession:'c'});
+    assert.equal(s.kind,'molestia');
+    assert.equal(s.focus,null);
+    assert.equal(s.reps,10);
+    assert.ok(s.rir > 0);
+  }
+  assert.equal(E.intraSuggestion(st,'prensa',{lo:12},'c'),null);
+});
+ok('0.5.1 dos prensas del mismo gimnasio y series antiguas quedan separadas', () => {
+  const day = '2027-01-05';
+  const events = [sess('a',day),set('a',day,'prensa',80,8,2),
+    set('a',day,'prensa',110,9,1,{machine:'1'}),set('a',day,'prensa',160,10,1,{machine:'2'})];
+  const state = machine => E.replay([...events,ev('EX_PREF',{exId:'prensa',machines:{g1:machine}})]);
+  for (const [m,w] of [['',80],['1',110],['2',160]]) {
+    const st = state(m);
+    assert.equal(E.suggestion(st,'prensa',{lo:8,hi:12}).load,w);
+    assert.equal(E.exerciseTimeline(st,'prensa')[0].top,w);
+    assert.equal(E.contexts(st,'prensa').length,3);
+  }
+  assert.equal(E.exposures(state('3'),'prensa').length,0);
+  assert.equal(E.intraSuggestion(state('3'),'prensa',{lo:15},'a'),null);
+  assert.match(E.exportCSV(state('2')),/maquina/);
+});
+console.log('Todas las pruebas OK');

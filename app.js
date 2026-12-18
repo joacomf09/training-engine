@@ -3,7 +3,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.5.1';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -90,7 +90,7 @@ async function boot() {
   if (open && !open.stale) {
     UI.screen = 'session';
     const d = LS.get('draft');
-    if (d && d.sessionId === open.id) { UI.draft = d; UI.slot = d.slot; UI.screen = 'log'; }
+    if (d && d.sessionId === open.id) { if (d.context && d.context !== E.currentKey(ST, d.exId)) initDraft(d.slot, d.exId); else UI.draft = d; UI.slot = d.slot; UI.screen = 'log'; }
   }
   render(); checkUpdate();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); keepAwake(); tick(); if (UI.tab === 'hoy' && !UI.screen) render(); } });
@@ -244,7 +244,7 @@ function liftHTML(load, reps, unit, focus, cls = 'v') {
 }
 function focusMsg(sug) {
   if (!sug || !sug.prev) return '';
-  if (sug.kind === 'molestia') return 'Mantené: molestias repetidas';
+  if (sug.kind === 'molestia') return 'Progresión pausada por molestias';
   if (sug.focus === 'reps') { const d = sug.reps - sug.prev.reps; return `Sumá ${d} ${d === 1 ? 'repetición' : 'repeticiones'}`; }
   if (sug.focus === 'load') { const d = Math.round((sug.load - sug.prev.load) * 100) / 100; return d > 0 ? `Subí ${f(d)} ${UNIT[E.exInfo(ST, sug.exId)?.unit] || 'kg'}` : `Bajá a ${f(sug.load)}`; }
   return sug.kind === 'consolidar' ? 'Consolidá la marca' : 'Repetí la marca';
@@ -404,16 +404,24 @@ function findItem(slot) {
   const { items } = sessionItems(open);
   return { open, items, it: items.find(i => i.slot === slot) || { slot, ex: null, free: true, sets: 3, lo: 8, hi: 12, rir: 1 } };
 }
+function machineSelector(exId) {
+  if (!E.gymBound(ST, exId)) return '';
+  const selected = E.machineFor(ST, exId);
+  const ids = ['', ...Array.from({ length: 20 }, (_, i) => String(i + 1))];
+  return `<label class="field"><span class="tiny">Máquina · ${esc(E.activeGym(ST).name)}</span>
+    <select data-a="machine" data-v="${esc(exId)}">${ids.map(id =>
+      `<option value="${id}" ${selected === id ? 'selected' : ''}>${id ? 'Máquina ' + id : 'Sin identificar'}</option>`).join('')}</select></label>`;
+}
 function initDraft(slot, exId) {
   const { open, it } = findItem(slot); if (!open) return;
   const done = E.sessionSets(ST, open.id).filter(s => s.slot === slot);
   exId = exId || done.at(-1)?.exId || it.ex;
-  const lastSet = done.filter(s => s.exId === exId && !s.warmup).at(-1);
+  const lastSet = done.filter(s => s.exId === exId && !s.warmup && E.setKey(ST, s) === E.currentKey(ST, exId)).at(-1);
   const sug = E.suggestion(ST, exId, it, { excludeSession: open.id });
   UI.draft = lastSet
     ? { load: +lastSet.load || 0, reps: lastSet.reps, rir: null }
     : { load: sug.load ?? 0, reps: sug.reps ?? it.lo ?? 10, rir: null };
-  Object.assign(UI.draft, { setId: 'T' + uid(), sessionId: open.id, slot, exId, warmup: !!it.warm && !lastSet, drops: [], pain: null, ignoreAdj: false });
+  Object.assign(UI.draft, { setId: 'T' + uid(), sessionId: open.id, slot, exId, context: E.currentKey(ST, exId), warmup: !!it.warm && !lastSet, drops: [], pain: null, ignoreAdj: false });
   saveDraft();
 }
 const saveDraft = () => LS.set('draft', UI.draft);
@@ -443,11 +451,12 @@ function vLog() {
   const ctxs = E.contexts(ST, d.exId).filter(x => !x.current);
   const day = E.refDay(open.dayId);
   let h = `<div class="top"><button class="back" data-a="close" aria-label="Volver a la sesión">${ICON.back}${esc(day?.name || 'Sesión')}</button><span class="swclock sub" style="font-family:var(--disp);font-weight:700"></span></div>
-    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${d.warmup ? 'Aproximación' : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}</div></div>`;
+    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${d.warmup ? 'Aproximación' : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${sug.painHold ? 'Progresión pausada' : esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}</div></div>`;
   if (restPanelOn) return h + restPanel(c) + setsTable(c) + `<div style="height:20px"></div>`;
+  h += machineSelector(d.exId);
   // gráfico contextual con degradado (cada punto = una sesión comparable)
   if (tl.length) h += `<div class="chartcard"><div class="cap"><span>Carga máxima · ${plural(tl.length, 'sesión', 'sesiones')}</span><span>${esc(UNIT[ex.unit])}</span></div>${areaChart({ points: tl.map(x => ({ label: fshort(x.date), y: x.top, id: x.sessionId })), h: 96, tap: 'ptSession', label: `Carga máxima de ${ex.name} en las últimas sesiones comparables`, yFmt: v => f(Math.round(v * 10) / 10) })}</div>`;
-  else if (ctxs.length) h += `<div class="note">Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} de este ejercicio en otra unidad o en otro gimnasio: no se comparan con esta.</div>`;
+  else if (ctxs.length) h += `<div class="note">Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} de este ejercicio en otra máquina, unidad o gimnasio: no se comparan con esta.</div>`;
   // comparación y objetivo
   if (open.deload) h += `<div class="note"><b>Semana de descarga.</b> Misma carga o un poco menos, lejos del fallo. No cuenta para la progresión.</div>`;
   else if (sug.prev) h += `<div class="prevline"><span class="sub">Sesión anterior · <b class="num" style="color:var(--ink)">${f(sug.prev.load)} × ${sug.prev.reps}</b>${sug.prev.rir != null ? ` · RIR ${sug.prev.rir}` : ''}</span><span class="msg">${esc(focusMsg(sug))}</span><span class="tiny">${esc(sug.why)}</span></div>`;
@@ -492,7 +501,7 @@ function controls(c, focus) {
 }
 function setsTable(c) {
   const { done, d, ex } = c;
-  const rows = done.map((s, i) => { const pr = E.prsForSet(ST, s).length; const sx = s.exId !== d.exId ? E.exInfo(ST, s.exId).name + ' · ' : ''; return `<tr class="saved"><td><button data-a="editSet" data-v="${s.id}" aria-label="Corregir serie ${i + 1}">${s.warmup ? 'A' : done.filter(x => !x.warmup && x.seq <= s.seq).length}</button></td><td><button data-a="editSet" data-v="${s.id}">${esc(sx)}${f(s.load)}${s.drops?.length ? `<span class="tiny"> +${s.drops.length}d</span>` : ''}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.reps}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.rir == null ? '–' : s.rir === 4 ? '4+' : s.rir}</button></td><td class="ok">${pr ? '★' : '✓'}${s.pain ? '<span style="color:var(--sore)"> !</span>' : ''}</td></tr>`; }).join('');
+  const rows = done.map((s, i) => { const pr = E.prsForSet(ST, s).length; const sx = s.exId !== d.exId ? E.exInfo(ST, s.exId).name + ' · ' : ''; return `<tr class="saved"><td><button data-a="editSet" data-v="${s.id}" aria-label="Corregir serie ${i + 1}">${s.warmup ? 'A' : done.filter(x => !x.warmup && x.seq <= s.seq).length}</button></td><td><button data-a="editSet" data-v="${s.id}">${esc(sx)}${s.machine ? esc("M" + s.machine + " · ") : ""}${f(s.load)}${s.unit !== ex.unit ? " " + esc(UNIT[s.unit]) : ""}${s.drops?.length ? `<span class="tiny"> +${s.drops.length}d</span>` : ''}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.reps}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.rir == null ? '–' : s.rir === 4 ? '4+' : s.rir}</button></td><td class="ok">${pr ? '★' : '✓'}${s.pain ? '<span style="color:var(--sore)"> !</span>' : ''}</td></tr>`; }).join('');
   const cur = `<tr class="cur"><td>${d.warmup ? 'A' : c.work.length + 1}</td><td data-cur="load">${f(d.load)}</td><td data-cur="reps">${d.reps ?? '–'}</td><td>${d.rir == null ? '–' : d.rir === 4 ? '4+' : d.rir}</td><td></td></tr>`;
   return `<table class="sets" aria-label="Series de esta sesión"><thead><tr><th>Serie</th><th>${esc(UNIT[ex.unit])}</th><th>Reps</th><th>RIR</th><th></th></tr></thead><tbody>${rows}${timerOn() && TM.slot === d.slot && TM.mode === 'panel' ? '' : cur}</tbody></table>${done.length ? '<p class="tiny" style="text-align:center">Tocá una fila guardada para corregirla.</p>' : ''}`;
 }
@@ -775,6 +784,7 @@ function progEjercicios() {
   const ex = E.exInfo(ST, P.ex);
   const all = E.exerciseTimeline(ST, P.ex), tl = all.filter(x => x.date >= from);
   let h = `<label class="field"><select class="big" data-a="progExSel" aria-label="Ejercicio">${trained.map(x => `<option value="${x.id}" ${x.id === P.ex ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
+  h += machineSelector(P.ex);
   const ctxs = E.contexts(ST, P.ex).filter(x => !x.current);
   if (ctxs.length) h += `<p class="tiny">Se muestran solo las series en ${esc(UNIT_LONG[ex.unit])}${E.gymBound(ST, P.ex) ? ` en ${esc(E.activeGym(ST).name)}` : ''}. Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} en otro contexto que no se comparan.</p>`;
   if (!tl.length) return h + `<div class="card empty">Sin sesiones de ${esc(ex.name)} en este período.</div>`;
@@ -797,7 +807,7 @@ function progEjercicios() {
     <details><summary class="tiny">Ver como tabla</summary><table class="t"><tr><th>Fecha</th><th>Valor</th></tr>${pts.filter(p => p.y != null).map(p => `<tr><td>${p.label}</td><td class="num">${f(Math.round(p.y * 10) / 10)}</td></tr>`).join('')}</table></details></div>`;
   // próximo hito y meta
   const it = E.refItem(P.ex), sug = { ...E.suggestion(ST, P.ex, it), exId: P.ex }, goal = E.goalProgress(ST, P.ex), st = E.stallInfo(ST, P.ex);
-  h += `<div class="grid2"><div class="card tight"><div class="kicker">Próximo hito</div>${sug.load != null ? liftHTML(sug.load, sug.reps, ex.unit, sug.focus, 'lift s') : '<div class="sub">Definí una carga inicial</div>'}<div class="tiny">${esc(focusMsg(sug))} · ${esc(rx(it))}</div></div>
+  h += `<div class="grid2"><div class="card tight"><div class="kicker">Próximo hito</div>${sug.load != null ? liftHTML(sug.load, sug.reps, ex.unit, sug.focus, 'lift s') : '<div class="sub">Definí una carga inicial</div>'}<div class="tiny">${esc(focusMsg(sug))}${sug.painHold ? '' : ' · ' + esc(rx(it))}</div></div>
     <div class="card tight"><div class="kicker">Meta</div>${goal ? `<div class="lift s">${goal.pct ?? 0} %</div><div class="tiny">${f(goal.best ?? 0)} de ${f(goal.load)} ${UNIT[ex.unit]} con ≥ ${goal.reps} reps, mismo equipo</div>` : '<div class="sub">Sin meta. Se define en el registro › Más opciones.</div>'}</div></div>`;
   if (st.stalled) h += `<div class="note adj"><b>Sin avance en 3 sesiones.</b> ${st.recent.map(r => `${fshort(r.date)}: ${r.sets.map(s => `${f(s.load)}×${s.reps}${s.rir != null ? ' R' + s.rir : ''}`).join(', ')}`).join(' · ')}. Revisá equipo, técnica o meta con Cayo.</div>`;
   const prs = E.prHistory(ST, P.ex).filter(p => p.date >= from);
@@ -974,6 +984,10 @@ const A = {
     ensureAudio(); readDraftInputs();
     const d = UI.draft; const open = E.openSession(ST);
     if (!open) { UI.screen = null; return render(); }
+    if (open.gymId && open.gymId !== ST.settings.activeGym) return toast('Volvé al gimnasio de la sesión para guardar');
+    if (d.context && d.context !== E.currentKey(ST, d.exId)) {
+      initDraft(d.slot, d.exId); render(); return toast('Cambió el equipo. Revisá los valores antes de guardar.');
+    }
     if (!(d.reps > 0)) return toast('Faltan las repeticiones');
     if (d.rir == null && !d.warmup) { UI.needRir = true; render(); return toast('Marcá el RIR real'); }
     const drops = d.drops.filter(x => x.load != null && x.reps > 0);
@@ -981,7 +995,7 @@ const A = {
     const id = d.setId;
     UI.saving = true; render();
     try {
-      await emit('SET', { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : d.rir, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, gymId: open.gymId || ST.settings.activeGym }, { silent: true });
+      await emit('SET', { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : d.rir, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym }, { silent: true });
     } catch (e) { UI.saving = false; render(); return toast('No se guardó (almacenamiento). Tus datos siguen en pantalla: reintentá.', '', { a: 'saveSet', label: 'Reintentar' }); }
     UI.saving = false;
     const saved = ST.sets.find(s => s.id === id);
@@ -1021,7 +1035,18 @@ const A = {
   unsuper: async el => { readDraftInputs(); const o = E.openSession(ST); await emit('SUPERSET', { sessionId: o.id, a: UI.draft.slot, b: el.dataset.v, off: true }); },
   exNote: el => emit('EX_PREF', { exId: el.dataset.v, note: el.value }, { silent: true }),
   goal: el => { const m = String(el.value).replace(',', '.').match(/([\d.]+)\s*[x×]\s*(\d+)/i); if (!el.value.trim()) return emit('EX_PREF', { exId: el.dataset.v, goal: null }, { silent: true }); if (!m) return toast('Escribí la meta como 150 x 8'); emit('EX_PREF', { exId: el.dataset.v, goal: { load: +m[1], reps: +m[2] } }, { silent: true }); toast('Meta guardada'); },
-  unit: async el => { readDraftInputs(); await emit('EX_PREF', { exId: UI.draft.exId, unit: el.value }); toast('Unidad cambiada: el historial anterior queda aparte'); },
+  machine: async el => {
+    const exId = el.dataset.v, gym = ST.settings.activeGym;
+    const machines = { ...ST.exPrefs[exId]?.machines, [gym]: el.value };
+    await emit('EX_PREF', { exId, machines }, { silent: true });
+    if (UI.draft?.exId === exId && E.openSession(ST)?.id === UI.draft.sessionId) initDraft(UI.draft.slot, exId);
+    render(); toast('Historial separado por máquina');
+  },
+  unit: async el => {
+    const { slot, exId } = UI.draft;
+    await emit('EX_PREF', { exId, unit: el.value }, { silent: true });
+    initDraft(slot, exId); render(); toast('Unidad cambiada: el historial anterior queda aparte');
+  },
   editSet: el => { readDraftInputs(); const s = ST.sets.find(x => x.id === el.dataset.v); if (s) openSheet('editSet', JSON.parse(JSON.stringify(s))); },
   editRir: el => { readSheetFields(); UI.sdraft.rir = +el.dataset.v; renderSheet(); },
   editWarm: () => { readSheetFields(); UI.sdraft.warmup = !UI.sdraft.warmup; renderSheet(); },
@@ -1087,7 +1112,7 @@ const A = {
   theme: el => { LS.set('theme', el.dataset.v); document.documentElement.dataset.theme = el.dataset.v; render(); },
   ajTab: el => { UI.ajustes = el.dataset.v; render(); },
   gymSheet: () => openSheet('gymPick', {}),
-  gymActive: async el => { const was = UI.sheet; await setSettings({ activeGym: el.dataset.v }); if (was === 'gymPick') closeSheet(); toast('Gimnasio: ' + E.activeGym(ST).name); },
+  gymActive: async el => { if (E.openSession(ST)?.gymId && E.openSession(ST).gymId !== el.dataset.v) return toast('Terminá la sesión antes de cambiar de gimnasio'); const was = UI.sheet; await setSettings({ activeGym: el.dataset.v }); if (was === 'gymPick') closeSheet(); toast('Gimnasio: ' + E.activeGym(ST).name); },
   gymEdit: el => { const g = ST.settings.gyms.find(x => x.id === el.dataset.v); openSheet('gymEdit', g ? JSON.parse(JSON.stringify(g)) : { ...JSON.parse(JSON.stringify(E.DEFAULT_GYM)), id: 'g' + uid(), name: 'Otro gimnasio', isNew: true }); },
   gymSave: async () => {
     const g = UI.sdraft; const v = k => $(`#sheet [data-g=${k}]`)?.value;
@@ -1095,9 +1120,9 @@ const A = {
       plates: String(v('plates') || '').split(',').map(num).filter(x => x > 0).sort((a, b) => b - a), dumbbells: v('dumbbells') || '', unavailable: [...document.querySelectorAll('#sheet [data-un]')].filter(x => x.checked).map(x => x.dataset.un) };
     if (!out.plates.length) return toast('Faltan los discos');
     const gyms = ST.settings.gyms.filter(x => x.id !== g.id).concat(out);
-    closeSheet(); await setSettings({ gyms, ...(g.isNew ? { activeGym: g.id } : {}) }); toast('Gimnasio guardado');
+    closeSheet(); await setSettings({ gyms, ...(g.isNew && !E.openSession(ST) ? { activeGym: g.id } : {}) }); toast('Gimnasio guardado');
   },
-  gymDel: async el => { if (!armed(el, 'Tocá otra vez para borrar')) return; const id = UI.sdraft.id; closeSheet(); const gyms = ST.settings.gyms.filter(x => x.id !== id); await setSettings({ gyms, activeGym: gyms[0].id }); },
+  gymDel: async el => { if (E.openSession(ST)) return toast('Terminá la sesión antes de borrar un gimnasio'); if (!armed(el, 'Tocá otra vez para borrar')) return; const id = UI.sdraft.id; closeSheet(); const gyms = ST.settings.gyms.filter(x => x.id !== id); await setSettings({ gyms, activeGym: gyms[0].id }); },
   week: el => { UI.week = E.addDays(UI.week || E.weekStart(today()), +el.dataset.v); render(); },
   weekMuscle: el => { UI.tab = 'progreso'; UI.prog.sub = 'musculos'; UI.prog.mweek = UI.week || E.weekStart(today()); UI.prog.mm = el.dataset.v; render(); window.scrollTo(0, 0); },
   progSub: el => { UI.prog.sub = el.dataset.v; render(); },
