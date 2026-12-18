@@ -88,6 +88,14 @@ nav.tabs{position:fixed;left:0;right:0;bottom:0;background:color-mix(in srgb,var
 nav.tabs button{background:none;border:0;flex:1;min-height:52px;font-size:11px;color:var(--sub);display:flex;flex-direction:column;align-items:center;gap:3px}
 nav.tabs button[aria-current=page]{color:var(--accent2);font-weight:700}
 nav.tabs svg{width:24px;height:24px}
+.backlink{background:none;border:0;color:var(--accent2);font-weight:700;font-size:16px;padding:6px 0;min-height:40px}
+.clockcard{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px 14px;margin:8px 0}
+.clockcard .swclock{font-size:44px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.swclock.paused{opacity:.45}
+.restrow{display:flex;gap:6px;align-items:center;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}.restrow .tiny{flex:none;margin-right:2px}.restrow .chip{flex:none}
+.resumebar{width:100%;display:flex;align-items:center;gap:12px;text-align:left;background:color-mix(in srgb,var(--accent) 18%,var(--card));border:1px solid var(--accent);border-radius:var(--r);padding:12px 14px;margin:6px 0 12px;color:inherit}
+.resumebar .kick{display:block;font-size:12px;font-weight:700;color:var(--accent2)}.resumebar b{font-size:17px}
+.resumebar .swclock{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}.resumebar .go{font-weight:800;color:var(--accent2);white-space:nowrap}
 #timer{position:fixed;left:8px;right:8px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:6;max-width:604px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:18px;padding:10px 12px;display:none;box-shadow:0 10px 30px #0006}
 #timer.on{display:block}
 #timer .t{font-family:var(--disp);font-size:40px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}

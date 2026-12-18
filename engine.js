@@ -424,7 +424,9 @@ export function replay(events) {
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
       case 'PHOTO': st.photos.push({ ...p, ts: ev.ts }); break;
-      case 'SESSION_END': if (st.sessions[p.id]) { st.sessions[p.id].end = ev.ts; st.sessions[p.id].note = p.note || ''; } break;
+      case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
+      case 'SESSION_PAUSE': { const se = st.sessions[p.id]; if (se && !se.end) { se.pauses = se.pauses || []; const lp = se.pauses.at(-1); if (!lp || lp.to) se.pauses.push({ from: ev.ts, to: null }); } break; }
+      case 'SESSION_RESUME': { const se = st.sessions[p.id]; const lp = se?.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; break; }
       case 'SET': st.sets.push({ ...p, seq: ev.seq, ts: ev.ts }); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;
       case 'BODY': st.bodies.push({ ...p, ts: ev.ts }); break;
@@ -455,6 +457,20 @@ export function openSession(state, now = new Date()) {
   const open = Object.values(state.sessions).filter(s => !s.end).sort((a, b) => cmp(b.start, a.start))[0];
   if (!open) return null;
   return (now - new Date(open.start)) / 36e5 < 14 ? open : { ...open, stale: true };
+}
+
+// Cronómetro de la sesión: tiempo desde el inicio menos las pausas. paused = hay una pausa abierta.
+export function sessionElapsed(session, now = new Date()) {
+  if (!session) return { ms: 0, paused: false };
+  const end = session.end ? new Date(session.end) : now;
+  let ms = end - new Date(session.start);
+  let paused = false;
+  for (const p of session.pauses || []) {
+    const to = p.to ? new Date(p.to) : end;
+    if (!p.to) paused = true;
+    ms -= Math.max(0, to - new Date(p.from));
+  }
+  return { ms: Math.max(0, ms), paused };
 }
 
 export function sessionSets(state, sessionId) { return state.sets.filter(s => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq); }

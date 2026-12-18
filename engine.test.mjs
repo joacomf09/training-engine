@@ -324,4 +324,14 @@ ok('superseries: se vinculan y se desvinculan', () => {
   assert.equal(st2.sessions.a.supersets.length, 0);
 });
 
+ok('cronómetro de sesión descuenta pausas', () => {
+  seq = 0;
+  const st = E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-12' }, '2027-01-12T18:00:00Z'), ev('SESSION_PAUSE', { id: 'a' }, '2027-01-12T18:10:00Z'), ev('SESSION_RESUME', { id: 'a' }, '2027-01-12T18:15:00Z')]);
+  const e = E.sessionElapsed(st.sessions.a, new Date('2027-01-12T18:20:00Z'));
+  assert.equal(e.ms, 15 * 60000); assert.equal(e.paused, false);
+  const st2 = E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-12' }, '2027-01-12T18:00:00Z'), ev('SESSION_PAUSE', { id: 'a' }, '2027-01-12T18:10:00Z')]);
+  const e2 = E.sessionElapsed(st2.sessions.a, new Date('2027-01-12T18:30:00Z'));
+  assert.equal(e2.ms, 10 * 60000); assert.equal(e2.paused, true);
+});
+
 console.log('\nTodas las pruebas OK');

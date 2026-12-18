@@ -3,11 +3,11 @@ import * as E from './engine.js';
 import { lineChart, barChart, spark } from './charts.js';
 import { bodyMap } from './body.js';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
-const UI = { tab: 'hoy', week: null, sheet: null, draft: null, update: null, muscle: 'espalda', pick: [] };
+const UI = { tab: 'hoy', week: null, sheet: null, draft: null, update: null, muscle: 'espalda', pick: [], overview: false };
 
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
@@ -96,6 +96,16 @@ function beep() {
     navigator.vibrate?.([200, 100, 200]);
   } catch {}
 }
+function hms(ms) { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0'); }
+// Cronómetro de la sesión: se actualiza cada segundo en todo elemento .swclock
+setInterval(() => {
+  const els = document.querySelectorAll('.swclock'); if (!els.length) return;
+  const o = E.openSession(ST); if (!o) return;
+  const e = E.sessionElapsed(o);
+  els.forEach(x => { x.textContent = hms(e.ms); x.classList.toggle('paused', e.paused); });
+}, 1000);
+const REST_PRESETS = [45, 60, 90, 120, 150, 180, 240];
+function restRow(sel) { return `<div class="restrow" aria-label="Temporizador de descanso"><span class="tiny">Descanso</span>${REST_PRESETS.map(x => `<button class="chip s" data-a="restGo" data-v="${x}">${mmss(x)}</button>`).join('')}</div>`; }
 function startTimer(sec, label) { TM.total = sec; TM.end = Date.now() + sec * 1000; TM.label = label; TM.done = false; if (!TM.iv) TM.iv = setInterval(tick, 500); tick(); }
 function stopTimer() { clearInterval(TM.iv); TM.iv = null; TM.end = 0; const el = $('#timer'); el.className = ''; el.innerHTML = ''; document.body.classList.remove('timing'); document.querySelectorAll('.stimer').forEach(x => { x.textContent = ''; }); }
 function tick() {
@@ -137,9 +147,13 @@ function mesoBadge(mi) {
 }
 function vHoy() {
   const open = E.openSession(ST);
-  if (open && !open.stale) return vSession(open);
+  if (open && !open.stale && !UI.overview) return vSession(open);
   const t = today();
   let h = '';
+  if (open && !open.stale) {
+    const e = E.sessionElapsed(open), dn = E.refDay(open.dayId)?.name || 'Sesión libre';
+    h += `<button class="resumebar" data-a="backToSession"><div class="grow"><span class="kick">Sesión en curso${e.paused ? ' · en pausa' : ''}</span><b>${esc(dn)}</b></div><span class="swclock disp">${hms(e.ms)}</span><span class="go">Retomar ›</span></button>`;
+  }
   if (open?.stale) h += `<div class="card"><h3>Quedó una sesión abierta del ${fdate(open.date)}</h3><div class="row"><button class="btn" data-a="endStale">Cerrarla</button><button class="btn ghost" data-a="resume">Seguir en ella</button></div></div>`;
   const nx = E.nextRefDay(ST), plan = E.planDay(ST, nx, t), gym = E.activeGym(ST);
   const idx = E.REFERENCE.days.findIndex(d => d.id === nx) + 1;
@@ -200,10 +214,14 @@ function itemTile(open, it, sets) {
 }
 function vSession(open) {
   const { day, items, sets } = sessionItems(open);
-  const mins = Math.round((Date.now() - new Date(open.start)) / 6e4);
   const planned = items.reduce((a, i) => a + (i.sets || 0), 0);
   const work = sets.filter(s => !s.warmup).length;
-  let h = `<div class="row between"><h1>${esc(day ? day.name : 'Sesión libre')}</h1><span class="pill">${mins} min</span></div>
+  const el = E.sessionElapsed(open);
+  let h = `<button class="backlink" data-a="toOverview">‹ Hoy</button>
+    <div class="row between"><h1>${esc(day ? day.name : 'Sesión libre')}</h1></div>
+    <div class="clockcard"><div class="grow"><span class="tiny">${el.paused ? 'En pausa' : 'Tiempo de sesión'}</span><div class="swclock disp ${el.paused ? 'paused' : ''}">${hms(el.ms)}</div></div>
+      <button class="btn small" data-a="pauseSession">${el.paused ? '▶ Seguir' : '❚❚ Pausar'}</button></div>
+    ${restRow()}
     <div class="row wrap">${open.deload ? '<span class="pill blue">Descarga: mitad de series, lejos del fallo</span>' : ''}${open.mesoWeek ? `<span class="pill acc">Semana ${open.mesoWeek}</span>` : ''}<span class="tiny">${work} de ${planned} series · ${sets.filter(s => E.isHard(s, ST.settings)).length} duras</span></div>
     <div class="prog"><i style="width:${planned ? Math.min(100, (work / planned) * 100) : 0}%"></i></div><div class="list">`;
   const seen = new Set();
@@ -256,7 +274,7 @@ function sheetLog() {
   const partner = partnerOf(open, d.slot);
   const idx = items.findIndex(x => x.slot === d.slot), nextIt = items[idx + 1];
   const rest = restFor(d.exId, it);
-  return `<div class="row between"><select class="exsel" data-a="swapEx" aria-label="Ejercicio">${exOptions(d.exId)}</select><button class="btn small ghost" data-a="close">Cerrar</button></div>
+  return `<div class="row between"><button class="btn small ghost" data-a="close" aria-label="Volver a la sesión">‹ Atrás</button><select class="exsel" data-a="swapEx" aria-label="Ejercicio">${exOptions(d.exId)}</select><button class="btn small ghost" data-a="toOverview">Hoy</button></div>
   <div class="row between wrap"><span class="sub">${esc(prescription(it))}</span><span class="stimer disp" style="color:var(--accent2);font-size:20px;font-weight:800"></span></div>
   ${it.note ? `<div class="tiny">${esc(it.note)}</div>` : ''}${it.anchor ? '<div class="tiny">Ejercicio fijo: no lo cambies, es el que mide tu progresión.</div>' : ''}${it.why ? `<div class="tiny">Antes de hoy: ${esc(it.why)}</div>` : ''}
   ${open.deload ? '<div class="note"><b>Semana de descarga.</b> Misma carga o un poco menos, lejos del fallo. Estas series no cuentan para la progresión.</div>' : lastTxt ? `<div class="note"><b>Última vez</b> ${esc(lastTxt)}<br>${esc(sug.why)}</div>` : `<div class="note">${esc(sug.why)}</div>`}
@@ -545,11 +563,18 @@ function nextLabelAfter(open, slot, exId) {
 }
 
 const A = {
-  tab: el => { UI.tab = el.dataset.v; UI.pick = []; window.scrollTo(0, 0); render(); },
+  tab: el => { if (el.dataset.v === 'hoy' && UI.tab !== 'hoy') UI.overview = false; UI.tab = el.dataset.v; UI.pick = []; window.scrollTo(0, 0); render(); },
+  toOverview: () => { closeSheet(); UI.overview = true; window.scrollTo(0, 0); render(); },
+  backToSession: () => { UI.overview = false; window.scrollTo(0, 0); render(); },
+  pauseSession: async () => { const o = E.openSession(ST); if (!o) return; await emit(E.sessionElapsed(o).paused ? 'SESSION_RESUME' : 'SESSION_PAUSE', { id: o.id }); },
+  restGo: el => { ensureAudio(); startTimer(+el.dataset.v, 'Descanso manual'); },
   update: () => applyUpdate(),
   checkUpdate: () => checkUpdate(true),
   start: async el => {
     ensureAudio();
+    const cur = E.openSession(ST);
+    if (cur && !cur.stale) { if (!armed(el, 'Tocá otra vez: cierra la sesión en curso')) return; await emit('SESSION_END', { id: cur.id, note: 'Cerrada al empezar otra' }); }
+    UI.overview = false;
     const dayId = el.dataset.v || null, t = today();
     const p = dayId ? E.planDay(ST, dayId, t) : null;
     await emit('SESSION_START', { id: 'S' + uid(), date: t, dayId, plan: p ? p.items : [], gymId: ST.settings.activeGym, mesoWeek: p?.meso.week || null, deload: !!p?.meso.deload });
