@@ -242,7 +242,8 @@ export function warmupSets(state, exId, work) {
 // ---------- récords (Hevy / Alpha Progression) ----------
 export function prsForSet(state, set) {
   if (set.warmup || !(set.reps > 0)) return [];
-  const prev = state.sets.filter(s => s.exId === set.exId && !s.warmup && s.seq < set.seq && s.id !== set.id);
+  const k = setKey(state, set);
+  const prev = state.sets.filter(s => s.exId === set.exId && !s.warmup && s.seq < set.seq && s.id !== set.id && setKey(state, s) === k);
   if (!prev.length) return [];
   const out = [];
   const load = +set.load || 0;
@@ -256,7 +257,8 @@ export function prsForSet(state, set) {
   return out;
 }
 export function prHistory(state, exId) {
-  const sets = state.sets.filter(s => s.exId === exId && !s.warmup).sort((a, b) => a.seq - b.seq);
+  const key = currentKey(state, exId);
+  const sets = state.sets.filter(s => s.exId === exId && !s.warmup && setKey(state, s) === key).sort((a, b) => a.seq - b.seq);
   const out = [];
   for (const s of sets) { const p = prsForSet(state, s); if (p.length) out.push({ date: s.date, set: s, prs: p }); }
   return out;
@@ -408,7 +410,7 @@ export function replay(events) {
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
-  const deleted = new Set();
+  const deleted = new Set(), seenSet = new Set(), edits = [];
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   for (const ev of sorted) {
     const p = ev.payload || {};
@@ -419,7 +421,7 @@ export function replay(events) {
       case 'EXERCISE': st.customEx[p.id] = p; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
-      case 'SESSION_START': st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, supersets: [], start: ev.ts, end: null, note: '' }; break;
+      case 'SESSION_START': if (st.sessions[p.id]) break; st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, supersets: [], start: ev.ts, end: null, note: '' }; break;
       case 'SUPERSET': { const se = st.sessions[p.sessionId]; if (se) { se.supersets = se.supersets.filter(x => x.a !== p.a && x.b !== p.b && x.a !== p.b && x.b !== p.a); if (!p.off) se.supersets.push({ a: p.a, b: p.b }); } break; }
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
@@ -427,7 +429,17 @@ export function replay(events) {
       case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
       case 'SESSION_PAUSE': { const se = st.sessions[p.id]; if (se && !se.end) { se.pauses = se.pauses || []; const lp = se.pauses.at(-1); if (!lp || lp.to) se.pauses.push({ from: ev.ts, to: null }); } break; }
       case 'SESSION_RESUME': { const se = st.sessions[p.id]; const lp = se?.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; break; }
-      case 'SET': st.sets.push({ ...p, seq: ev.seq, ts: ev.ts }); break;
+      case 'SET': {
+        if (seenSet.has(p.id)) break; // idempotente: un mismo id nunca crea dos series
+        seenSet.add(p.id);
+        // Contexto de comparación (0.5.0). Si la serie no lo trae, se toma del estado en ese momento del log:
+        // unidad del ejercicio vigente entonces y gimnasio de la sesión. El evento original no se toca.
+        const unit = p.unit ?? st.exPrefs[p.exId]?.unit ?? CATALOG_BY_ID[p.exId]?.unit ?? st.customEx[p.exId]?.unit ?? 'kg';
+        const gymId = p.gymId ?? st.sessions[p.sessionId]?.gymId ?? null;
+        st.sets.push({ ...p, unit, gymId, ctxInferred: p.unit == null || p.gymId == null, seq: ev.seq, ts: ev.ts });
+        break;
+      }
+      case 'SET_EDIT': edits.push({ ...p, ts: ev.ts }); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;
       case 'BODY': st.bodies.push({ ...p, ts: ev.ts }); break;
       case 'WEIGHT': st.weights.push({ ...p, ts: ev.ts }); break;
@@ -435,7 +447,12 @@ export function replay(events) {
       case 'DEL': deleted.add(p.id); break;
     }
   }
+  // Correcciones: cada SET_EDIT reemplaza solo los campos que trae; la serie conserva id, orden y fecha.
+  const EDITABLE = ['load', 'reps', 'rir', 'warmup', 'drops', 'pain', 'exId'];
+  for (const e of edits) { const s = st.sets.find(x => x.id === e.id); if (!s) continue; for (const k of EDITABLE) if (k in e) s[k] = e[k]; s.edited = e.ts; }
   st.sets = st.sets.filter(s => !deleted.has(s.id) && !deleted.has(s.sessionId));
+  // Con un solo gimnasio configurado, una serie sin gimnasio es inequívoca.
+  if ((st.settings.gyms || []).length <= 1) for (const s of st.sets) if (!s.gymId) s.gymId = (st.settings.gyms?.[0] || DEFAULT_GYM).id;
   for (const id of Object.keys(st.sessions)) if (deleted.has(id)) delete st.sessions[id];
   st.swims = st.swims.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
   st.bodies = st.bodies.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
@@ -519,6 +536,25 @@ export function swimWeek(state, ws) {
   return { count: list.length, minutes, load, meters, list };
 }
 
+// ---------- comparabilidad (0.5.0) ----------
+// Dos series se comparan solo si comparten unidad y, en equipos que cambian de un gimnasio a otro
+// (máquina, polea, máquina de discos, Smith), también gimnasio. No se convierte kg ↔ lb: 'lb' es por lado
+// y 'placas' no tiene equivalencia, así que no representan la misma magnitud que 'kg'.
+const GYM_BOUND = new Set(['maquina', 'polea', 'disco', 'smith']);
+export function ctxKey(state, exId, unit, gymId) {
+  const ex = exInfo(state, exId);
+  return GYM_BOUND.has(ex.equip) ? `${unit}@${gymId || '?'}` : String(unit);
+}
+export const setKey = (state, s) => ctxKey(state, s.exId, s.unit, s.gymId);
+export const currentKey = (state, exId) => ctxKey(state, exId, exInfo(state, exId).unit, state.settings.activeGym);
+export const gymBound = (state, exId) => GYM_BOUND.has(exInfo(state, exId).equip);
+// Contextos con historial para un ejercicio, para avisar cuando el actual no tiene datos pero otro sí.
+export function contexts(state, exId) {
+  const m = new Map();
+  for (const s of state.sets) if (s.exId === exId && !s.warmup) { const k = setKey(state, s); m.set(k, (m.get(k) || 0) + 1); }
+  return [...m.entries()].map(([key, n]) => ({ key, n, current: key === currentKey(state, exId) }));
+}
+
 // ---------- progresión ----------
 // e1RM de Epley con repeticiones efectivas (reps + RIR). Fiable hasta 12 efectivas.
 export function e1rm(load, reps, rir = 0) {
@@ -528,10 +564,13 @@ export function e1rm(load, reps, rir = 0) {
 }
 
 // Una exposición = las series de trabajo de un ejercicio en una sesión.
-export function exposures(state, exId) {
+// 0.5.0: solo series comparables (mismo contexto). opts.key: clave de contexto; por defecto la actual; null = todas.
+export function exposures(state, exId, opts = {}) {
+  const key = opts.key === undefined ? currentKey(state, exId) : opts.key;
   const by = new Map();
   for (const s of state.sets) {
     if (s.exId !== exId || s.warmup || state.sessions[s.sessionId]?.deload) continue;
+    if (key !== null && setKey(state, s) !== key) continue;
     if (!by.has(s.sessionId)) by.set(s.sessionId, []);
     by.get(s.sessionId).push(s);
   }
@@ -569,18 +608,26 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   const top = Math.max(...last.sets.map(s => +s.load || 0));
   const atTop = last.sets.filter(s => (+s.load || 0) === top);
   const maxReps = Math.max(...atTop.map(s => +s.reps || 0));
+  const prevBest = atTop.find(s => +s.reps === maxReps);
+  const prevRef = { load: top, reps: maxReps, rir: prevBest?.rir ?? null, date: last.date };
+  const painHold = painRepeated(xs);
+  const out = r => ({ ...r, prev: prevRef, focus: r.focus ?? (r.load != null && r.load !== top ? 'load' : r.reps != null && r.reps > maxReps ? 'reps' : null), painHold });
   if (item.amrap || item.hi == null) {
-    return { load: top, reps: maxReps + 1, rir: 0, kind: 'superar', why: `Al fallo: la última vez ${maxReps} reps con ${fmt(top)}. Buscá ${maxReps + 1}.` };
+    return out({ load: top, reps: maxReps + 1, rir: 0, kind: 'superar', why: `Al fallo: la última vez ${maxReps} reps con ${fmt(top)}. Buscá ${maxReps + 1}.` });
   }
   const needed = Math.max(1, item.sets || 1);
   const allAtTop = last.sets.length >= needed && last.sets.every(s => (+s.load || 0) === top && +s.reps >= item.hi);
   const minRir = Math.min(...last.sets.map(s => (s.rir == null ? target : +s.rir)));
   if (allAtTop && minRir >= target) {
+    // 0.5.0: con molestias repetidas no se propone subir (brief p. 11, punto 05).
+    if (painHold) return out({ load: top, reps: item.hi, rir: target, kind: 'molestia', focus: null, why: `Llegaste al tope con ${fmt(top)}, pero anotaste molestias en 2 de las últimas 3 sesiones: no propongo subir. Revisalo con Cayo.` });
     const next = nextLoadUp(state, exId, top);
-    return { load: next, reps: item.lo, rir: target, kind: 'subir', why: `Llegaste a ${item.hi} en todas las series con ${fmt(top)}: subí a ${fmt(next)} y empezá en ${item.lo}.` };
+    const jump = top > 0 ? (next - top) / top : 0;
+    return out({ load: next, reps: item.lo, rir: target, kind: 'subir', why: `Llegaste a ${item.hi} en todas las series con ${fmt(top)}: subí a ${fmt(next)} y empezá en ${item.lo}.`,
+      ...(jump > 0.1 ? { bigJump: Math.round(jump * 100), alt: { load: top, reps: item.hi, why: `El salto mínimo disponible es +${Math.round(jump * 100)} %: podés mantener ${fmt(top)} una sesión más.` } } : {}) });
   }
   if (allAtTop) {
-    return { load: top, reps: item.hi, rir: target, kind: 'consolidar', why: `Llegaste al tope pero más cerca del fallo que el objetivo (RIR ${target}): repetí ${fmt(top)} antes de subir.` };
+    return out({ load: top, reps: item.hi, rir: target, kind: 'consolidar', why: `Llegaste al tope pero más cerca del fallo que el objetivo (RIR ${target}): repetí ${fmt(top)} antes de subir.` });
   }
   const prev = xs.at(-2);
   const below = x => { const t = Math.max(...x.sets.map(s => +s.load || 0)); return { t, under: Math.max(...x.sets.filter(s => (+s.load || 0) === t).map(s => +s.reps)) < item.lo }; };
@@ -588,11 +635,33 @@ export function suggestion(state, exId, item = {}, opts = {}) {
     const a = below(last), b = below(prev);
     if (a.under && b.under && a.t === b.t && top > 0) {
       const next = nearestLoad(state, exId, top * 0.92, top);
-      return { load: next, reps: item.lo, rir: target, kind: 'bajar', why: `Dos sesiones por debajo de ${item.lo} reps con ${fmt(top)}: bajá a ${fmt(next)} (~8 %).` };
+      return out({ load: next, reps: item.lo, rir: target, kind: 'bajar', why: `Dos sesiones por debajo de ${item.lo} reps con ${fmt(top)}: bajá a ${fmt(next)} (~8 %).` });
     }
   }
   const reps = Math.min(item.hi, maxReps + 1);
-  return { load: top, reps, rir: target, kind: 'mantener', why: `Mismo peso (${fmt(top)}), buscá ${reps} reps en la primera serie.` };
+  return out({ load: top, reps, rir: target, kind: 'mantener', why: reps > maxReps ? `Mismo peso (${fmt(top)}): sumá 1 repetición, buscá ${reps}.` : `Mismo peso (${fmt(top)}), buscá ${reps} reps en la primera serie.` });
+}
+// Molestias repetidas: alguna serie con molestia en al menos 2 de las últimas 3 exposiciones.
+export function painRepeated(xs) { return xs.slice(-3).filter(x => x.sets.some(s => s.pain)).length >= 2; }
+
+// Ajuste entre series (0.5.0, opcional). Usa la última serie de trabajo de este ejercicio en la sesión.
+// Nunca sube por una sola serie buena; si quedó bajo el rango o más cerca del fallo que el objetivo,
+// ofrece mantener o bajar un paso y explica por qué.
+export function intraSuggestion(state, exId, item = {}, sessionId) {
+  const done = state.sets.filter(s => s.sessionId === sessionId && s.exId === exId && !s.warmup).sort((a, b) => a.seq - b.seq);
+  const last = done.at(-1); if (!last) return null;
+  const target = item.rir ?? 1;
+  const underRange = item.lo != null && +last.reps < item.lo;
+  const underRir = last.rir != null && +last.rir < target;
+  if (underRange || underRir) {
+    const down = stepLoad(state, exId, +last.load || 0, -1);
+    const why = underRange ? `La serie ${done.length} quedó en ${last.reps} reps, debajo de ${item.lo}.` : `La serie ${done.length} quedó a RIR ${last.rir}, más cerca del fallo que el objetivo (${target}).`;
+    return { kind: 'ajuste', why: why + ' Elegí: mantener o bajar un paso.', last, options: [
+      { id: 'mantener', label: `Mantener ${fmt(last.load)}`, load: +last.load || 0, reps: Math.max(+last.reps || 0, item.lo ?? 0) },
+      ...(down < (+last.load || 0) ? [{ id: 'bajar', label: `Bajar a ${fmt(down)}`, load: down, reps: item.lo ?? last.reps }] : []),
+    ] };
+  }
+  return { kind: 'seguir', why: `Serie ${done.length}: ${fmt(last.load)} × ${last.reps}. Repetí la carga.`, last, options: [{ id: 'mantener', label: `Mantener ${fmt(last.load)}`, load: +last.load || 0, reps: +last.reps }] };
 }
 
 // D5: estancado = las últimas 3 exposiciones no superan el mejor puntaje anterior.
@@ -602,12 +671,138 @@ export function stallInfo(state, exId) {
   const scores = xs.map(x => x.score);
   const bestBefore = Math.max(...scores.slice(0, -3));
   const bestRecent = Math.max(...scores.slice(-3));
-  return { stalled: bestRecent <= bestBefore, n: xs.length, bestBefore, bestRecent };
+  return { stalled: bestRecent <= bestBefore, n: xs.length, bestBefore, bestRecent, recent: xs.slice(-3) };
 }
 
 export function stalls(state) {
   const ids = [...new Set(state.sets.map(s => s.exId))];
   return ids.map(id => ({ exId: id, ...stallInfo(state, id) })).filter(x => x.stalled);
+}
+
+// ---------- mapa muscular por días de calendario (Atlas, 0.5.0) ----------
+// Independiente de recoveryMap: mide días desde la última serie dura que trabajó el músculo (directa o indirecta).
+export const RECENCY_COLORS = ['#C4FF30', '#C4FF30', '#90AC44', '#59633F', '#414751'];
+export const NO_DATA_COLOR = '#414751';
+export const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 864e5);
+export function recencyLabel(days) { return days == null ? 'Sin datos' : days === 0 ? 'Hoy' : days === 1 ? 'Ayer' : `Hace ${days} días`; }
+export function muscleRecency(state, today) {
+  const out = {};
+  for (const [m] of MUSCLES) out[m] = { date: null };
+  for (const s of state.sets) {
+    if (!isHard(s, state.settings) || !s.date || s.date > today) continue;
+    for (const [m, w] of Object.entries(exInfo(state, s.exId).muscles)) if (w > 0 && out[m] && (!out[m].date || s.date > out[m].date)) out[m].date = s.date;
+  }
+  for (const m of Object.keys(out)) {
+    const d = out[m].date ? daysBetween(out[m].date, today) : null;
+    Object.assign(out[m], { days: d, color: d == null ? NO_DATA_COLOR : RECENCY_COLORS[Math.min(d, 4)], label: recencyLabel(d) });
+  }
+  return out;
+}
+// Detalle de un músculo: último día, ejercicios y series de ese día, volumen semanal, historial y molestias declaradas.
+export function muscleDetail(state, muscle, today) {
+  const rec = muscleRecency(state, today)[muscle];
+  const byDate = new Map();
+  for (const s of state.sets) {
+    if (!isHard(s, state.settings) || s.date > today) continue;
+    const w = exInfo(state, s.exId).muscles[muscle]; if (!(w > 0)) continue;
+    if (!byDate.has(s.date)) byDate.set(s.date, { date: s.date, direct: 0, indirect: 0, ex: new Map() });
+    const d = byDate.get(s.date); w >= 1 ? d.direct++ : d.indirect++;
+    d.ex.set(s.exId, (d.ex.get(s.exId) || 0) + 1);
+  }
+  const history = [...byDate.values()].sort((a, b) => cmp(b.date, a.date)).map(d => ({ ...d, exercises: [...d.ex.entries()].map(([exId, n]) => ({ exId, name: exInfo(state, exId).name, n })) }));
+  const w = weekSets(state, weekStart(today));
+  const fb = state.feedback.filter(f => f.muscle === muscle).sort((a, b) => cmp(b.date, a.date))[0];
+  const sore = fb && fb.soreness === 3 && daysBetween(fb.date, today) <= 7 ? { date: fb.date } : null;
+  return { muscle, name: MUSCLE_LABEL[muscle], ...rec, last: history[0] || null, history: history.slice(0, 8), week: { frac: w.frac[muscle], direct: w.direct[muscle], freq: w.freq[muscle] }, recovery: recoveryMap(state)[muscle], sore };
+}
+// Qué ejercicios aportaron a un músculo en una semana (Progreso › Músculos).
+export function weekBreakdown(state, ws, muscle) {
+  const we = addDays(ws, 7), m = new Map();
+  for (const s of state.sets) {
+    if (s.date < ws || s.date >= we || !isHard(s, state.settings)) continue;
+    const w = exInfo(state, s.exId).muscles[muscle]; if (!(w > 0)) continue;
+    const r = m.get(s.exId) || { exId: s.exId, name: exInfo(state, s.exId).name, direct: 0, indirect: 0 };
+    w >= 1 ? r.direct++ : r.indirect++; m.set(s.exId, r);
+  }
+  return [...m.values()].map(r => ({ ...r, frac: r.direct + r.indirect * state.settings.indirect })).sort((a, b) => b.frac - a.frac);
+}
+
+// ---------- progreso por período (0.5.0) ----------
+export const RANGES = [['4s', '4 sem', 28], ['12s', '12 sem', 84], ['6m', '6 meses', 182], ['1a', '1 año', 365], ['todo', 'Todo', null]];
+export function rangeFrom(today, key) { const r = RANGES.find(x => x[0] === key); return r && r[2] ? addDays(today, -r[2] + 1) : '0000-01-01'; }
+export function exerciseTimeline(state, exId, from = '0000-01-01', to = '9999-12-31') {
+  return exposures(state, exId).filter(x => x.date >= from && x.date <= to).map(x => {
+    const top = Math.max(...x.sets.map(s => +s.load || 0));
+    const atTop = x.sets.filter(s => (+s.load || 0) === top);
+    const best = atTop.reduce((b, s) => (+s.reps > +b.reps ? s : b), atTop[0]);
+    return { date: x.date, sessionId: x.sessionId, top, reps: +best.reps, rir: best.rir ?? null, e1rm: x.score, volume: x.sets.reduce((a, s) => a + (+s.load || 0) * (+s.reps || 0), 0), sets: x.sets,
+      reliable: x.sets.every(s => (+s.reps || 0) + Math.min(+(s.rir ?? 0), 4) <= 12) };
+  });
+}
+// Resumen comparable: para cada ejercicio con ≥ 2 sesiones comparables en el período, primera vs última (mejor e1RM).
+// La curva usa la misma base: en cada semana, promedio de (último puntaje hasta esa semana / primer puntaje del período)
+// entre los ejercicios que ya tienen dato; el último punto coincide con el porcentaje del titular.
+export function periodSummary(state, today, rangeKey) {
+  const from = rangeFrom(today, rangeKey);
+  const ids = [...new Set(state.sets.filter(s => !s.warmup && s.date >= from && s.date <= today).map(s => s.exId))];
+  const per = [], single = [];
+  for (const id of ids) {
+    const tl = exerciseTimeline(state, id, from, today);
+    if (tl.length >= 2 && tl[0].e1rm > 0) per.push({ exId: id, name: exInfo(state, id).name, tl, first: tl[0], last: tl.at(-1), pct: Math.round((tl.at(-1).e1rm / tl[0].e1rm - 1) * 1000) / 10 });
+    else if (tl.length === 1) single.push({ exId: id, name: exInfo(state, id).name, tl });
+  }
+  per.sort((a, b) => b.pct - a.pct);
+  const overall = per.length ? Math.round((per.reduce((a, p) => a + p.tl.at(-1).e1rm / p.tl[0].e1rm, 0) / per.length - 1) * 1000) / 10 : null;
+  const start = per.length ? per.map(p => p.first.date).sort()[0] : null;
+  const curve = [];
+  if (start) for (let ws = weekStart(start); ws <= today; ws = addDays(ws, 7)) {
+    const we = addDays(ws, 6) < today ? addDays(ws, 6) : today;
+    const r = per.map(p => { const upto = p.tl.filter(x => x.date <= we); return upto.length ? upto.at(-1).e1rm / p.tl[0].e1rm : null; }).filter(x => x != null);
+    curve.push({ ws, value: r.length ? Math.round((r.reduce((a, b) => a + b, 0) / r.length) * 1000) / 10 : null, n: r.length });
+  }
+  return { from, to: today, overall, per, single, curve, coverage: { compared: per.length, total: ids.length }, stalls: stalls(state).filter(x => x.recent.at(-1).date >= from) };
+}
+// Rango y RIR de referencia para un ejercicio: el de Cayo si está en la referencia, si no 3 × 8–12 a RIR 1.
+export function refItem(exId) {
+  for (const d of REFERENCE.days) { const it = [...d.anchors, ...d.pool].find(x => x.ex === exId); if (it) return it; }
+  return { ex: exId, sets: 3, lo: 8, hi: 12, rir: 1 };
+}
+// Meta por ejercicio (EX_PREF goal { load, reps }): mejor carga lograda con al menos esas reps, en el contexto actual.
+export function goalProgress(state, exId) {
+  const g = exInfo(state, exId).goal; if (!g?.load) return null;
+  const ok = exposures(state, exId).flatMap(x => x.sets).filter(s => +s.reps >= (g.reps || 1));
+  const best = ok.length ? Math.max(...ok.map(s => +s.load || 0)) : null;
+  return { ...g, best, pct: best != null ? Math.round((best / g.load) * 100) : null };
+}
+
+// ---------- integridad, CSV y verificación de respaldo (0.5.0) ----------
+export function stateCounts(state) {
+  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length };
+}
+// Revisa un respaldo en una base temporal (replay en memoria) antes de reemplazar nada.
+export function verifyBackup(events) {
+  const errors = [];
+  const seqs = new Set();
+  for (const e of events) {
+    if (!Number.isInteger(e.seq) || e.seq < 1) { errors.push('Evento sin número de orden válido'); break; }
+    if (seqs.has(e.seq)) { errors.push('Números de orden repetidos'); break; }
+    seqs.add(e.seq);
+    if (typeof e.type !== 'string' || !e.ts) { errors.push('Evento sin tipo o fecha'); break; }
+  }
+  let counts = null;
+  try { counts = stateCounts(replay(events)); } catch (e) { errors.push('No se pudo reconstruir: ' + e.message); }
+  return { ok: !errors.length, errors, counts, events: events.length };
+}
+// CSV de series (sin fotos ni medidas).
+export function exportCSV(state) {
+  const q = v => { const t = String(v ?? ''); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const gyms = Object.fromEntries(state.settings.gyms.map(g => [g.id, g.name]));
+  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida'].join(',')];
+  for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
+    const se = state.sessions[s.sessionId];
+    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0].map(q).join(','));
+  }
+  return rows.join('\n') + '\n';
 }
 
 export function progressSummary(state) {
@@ -640,7 +835,7 @@ Analizá progresión por ejercicio, volumen semanal por músculo y estancamiento
   const rows = ['fecha,ejercicio,carga,unidad,reps,rir,calentamiento,drops,molestia'];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
     const ex = exInfo(state, s.exId);
-    rows.push([s.date, `"${ex.name}"`, s.load ?? '', ex.unit, s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || ''].join(','));
+    rows.push([s.date, `"${ex.name}"`, s.load ?? '', s.unit || ex.unit, s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || ''].join(','));
   }
   const swims = ['fecha,minutos,esfuerzo,metros', ...state.swims.map(x => [x.date, x.minutes, x.rpe, x.meters ?? ''].join(','))];
   const body = ['fecha,peso,musculo_esqueletico,grasa,estandar', ...state.bodies.map(b => [b.date, b.weight ?? '', b.smm ?? '', b.fat ?? '', b.standard ? 1 : 0].join(','))];

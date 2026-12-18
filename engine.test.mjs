@@ -334,4 +334,186 @@ ok('cronómetro de sesión descuenta pausas', () => {
   assert.equal(e2.ms, 10 * 60000); assert.equal(e2.paused, true);
 });
 
+// ---------- 0.5.0 ----------
+const sess = (id, date, extra = {}) => ev('SESSION_START', { id, date, ...extra }, date + 'T18:00:00Z');
+
+ok('0.5 idempotencia: el mismo SET dos veces crea una sola serie', () => {
+  seq = 0;
+  const a = ev('SET', { id: 'dup', sessionId: 'x', date: '2027-01-12', exId: 'prensa', load: 120, reps: 10, rir: 1 });
+  const b = ev('SET', { id: 'dup', sessionId: 'x', date: '2027-01-12', exId: 'prensa', load: 120, reps: 10, rir: 1 });
+  const st = E.replay([sess('x', '2027-01-12'), a, b]);
+  assert.equal(st.sets.length, 1);
+});
+
+ok('0.5 corrección: SET_EDIT cambia RIR sin perder orden y se puede deshacer con DEL', () => {
+  seq = 0;
+  const evs = [sess('x', '2027-01-12'), set('x', '2027-01-12', 'prensa', 120, 10, 1), ev('SET_EDIT', { id: 's2', rir: 2 })];
+  let st = E.replay(evs);
+  assert.equal(st.sets[0].rir, 2); assert.ok(st.sets[0].edited);
+  st = E.replay([...evs, ev('DEL', { id: 's2' })]);
+  assert.equal(st.sets.length, 0);
+});
+
+ok('0.5 compatibilidad: serie antigua sin unidad toma la unidad vigente en ese momento del log', () => {
+  seq = 0;
+  const st = E.replay([sess('x', '2027-01-12'), set('x', '2027-01-12', 'prensa', 120, 10, 1), ev('EX_PREF', { exId: 'prensa', unit: 'lb' }), set('x', '2027-01-12', 'prensa', 100, 10, 1)]);
+  assert.equal(st.sets[0].unit, 'kg'); assert.equal(st.sets[1].unit, 'lb'); assert.ok(st.sets[0].ctxInferred);
+});
+
+ok('0.5 kg y lb por lado no se mezclan en sugerencias ni récords', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 200, 10, 1),
+    ev('EX_PREF', { exId: 'prensa', unit: 'lb' }), sess('b', '2027-01-12'), set('b', '2027-01-12', 'prensa', 90, 10, 1)]);
+  assert.equal(E.exposures(st, 'prensa').length, 1);             // solo lb (unidad actual)
+  assert.equal(E.exposures(st, 'prensa', { key: null }).length, 2);
+  assert.equal(E.prsForSet(st, st.sets[1]).length, 0);           // 90 lb no compite con 200 kg
+});
+
+ok('0.5 dos gimnasios: la máquina de otro gimnasio no es comparable; la barra sí', () => {
+  seq = 0;
+  const gyms = [{ id: 'g1', name: 'A' }, { id: 'g2', name: 'B' }];
+  const st = E.replay([ev('SETTINGS', { gyms, activeGym: 'g2' }),
+    sess('a', '2027-01-05', { gymId: 'g1' }), set('a', '2027-01-05', 'prensa', 200, 10, 1), set('a', '2027-01-05', 'press_banca', 80, 8, 1),
+    sess('b', '2027-01-12', { gymId: 'g2' }), set('b', '2027-01-12', 'prensa', 150, 10, 1), set('b', '2027-01-12', 'press_banca', 82.5, 8, 1)]);
+  assert.equal(E.exposures(st, 'prensa').length, 1);
+  assert.equal(E.exposures(st, 'press_banca').length, 2);
+  assert.equal(E.contexts(st, 'prensa').length, 2);
+});
+
+ok('0.5 serie sin gimnasio con dos gimnasios: queda fuera de la comparación (no se adivina)', () => {
+  seq = 0;
+  const st = E.replay([ev('SETTINGS', { gyms: [{ id: 'g1', name: 'A' }, { id: 'g2', name: 'B' }], activeGym: 'g1' }), sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 200, 10, 1)]);
+  assert.equal(st.sets[0].gymId, null);
+  assert.equal(E.exposures(st, 'prensa').length, 0);
+});
+
+ok('0.5 120×10 → 120×11 con igual RIR: +1 rep, 0 kg, dato destacado = reps', () => {
+  seq = 0;
+  const it = { sets: 1, lo: 10, hi: 12, rir: 1 };
+  let st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 10, 1)]);
+  let s = E.suggestion(st, 'prensa', it);
+  assert.equal(s.load, 120); assert.equal(s.reps, 11); assert.equal(s.focus, 'reps'); assert.deepEqual([s.prev.load, s.prev.reps], [120, 10]);
+  st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 10, 1), sess('b', '2027-01-08'), set('b', '2027-01-08', 'prensa', 120, 11, 1)]);
+  const tl = E.exerciseTimeline(st, 'prensa');
+  assert.equal(tl[1].reps - tl[0].reps, 1); assert.equal(tl[1].top - tl[0].top, 0);
+});
+
+ok('0.5 subir carga: dato destacado = carga', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 12, 1), set('a', '2027-01-05', 'prensa', 120, 12, 1)]);
+  const s = E.suggestion(st, 'prensa', { sets: 2, lo: 10, hi: 12, rir: 1 });
+  assert.equal(s.kind, 'subir'); assert.equal(s.focus, 'load'); assert.ok(s.load > 120);
+});
+
+ok('0.5 salto mínimo grande: ofrece mantener', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'vuelo_lateral', 8, 15, 1)]);
+  const s = E.suggestion(st, 'vuelo_lateral', { sets: 1, lo: 12, hi: 15, rir: 1 });
+  assert.equal(s.kind, 'subir'); assert.ok(s.bigJump > 10); assert.equal(s.alt.load, 8);
+});
+
+ok('0.5 molestias en 2 de 3 sesiones: no propone subir', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 12, 1, { pain: 'rodilla' }),
+    sess('b', '2027-01-08'), set('b', '2027-01-08', 'prensa', 120, 12, 1, { pain: 'rodilla' })]);
+  const s = E.suggestion(st, 'prensa', { sets: 1, lo: 10, hi: 12, rir: 1 });
+  assert.equal(s.kind, 'molestia'); assert.equal(s.load, 120);
+});
+
+ok('0.5 ajuste entre series: bajo el rango ofrece mantener o bajar, nunca sube', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 8, 1)]);
+  const r = E.intraSuggestion(st, 'prensa', { lo: 10, hi: 12, rir: 1 }, 'a');
+  assert.equal(r.kind, 'ajuste'); assert.equal(r.options.length, 2); assert.ok(r.options[1].load < 120);
+  const st2 = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 12, 3)]);
+  const r2 = E.intraSuggestion(st2, 'prensa', { lo: 10, hi: 12, rir: 1 }, 'a');
+  assert.equal(r2.kind, 'seguir'); assert.ok(r2.options.every(o => o.load <= 120));
+});
+
+ok('0.5 descarga y 2 sesiones bajo rango siguen igual (regresión)', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 8, 1), sess('b', '2027-01-08'), set('b', '2027-01-08', 'prensa', 120, 8, 1),
+    sess('c', '2027-01-10', { deload: true }), set('c', '2027-01-10', 'prensa', 80, 10, 4)]);
+  const s = E.suggestion(st, 'prensa', { sets: 1, lo: 10, hi: 12, rir: 1 });
+  assert.equal(s.kind, 'bajar'); assert.ok(s.load < 120);
+});
+
+ok('0.5 estancamiento: tres exposiciones sin mejora devuelven las tres fechas', () => {
+  seq = 0;
+  const evs = [];
+  ['2027-01-01', '2027-01-04', '2027-01-07', '2027-01-10'].forEach((d, i) => { evs.push(sess('s' + i, d), set('s' + i, d, 'prensa', 120, i === 0 ? 12 : 10, 1)); });
+  const st = E.replay(evs);
+  const x = E.stallInfo(st, 'prensa');
+  assert.equal(x.stalled, true); assert.deepEqual(x.recent.map(r => r.date), ['2027-01-04', '2027-01-07', '2027-01-10']);
+});
+
+ok('0.5 mapa por días: lunes piernas → martes intenso, mié suave, jue casi gris, vie gris; repetir gemelos solo reinicia gemelos', () => {
+  seq = 0;
+  const evs = [sess('L', '2027-01-11'), set('L', '2027-01-11', 'prensa', 120, 10, 1), set('L', '2027-01-11', 'gemelos', 80, 12, 1)];
+  let st = E.replay(evs);
+  const col = d => E.muscleRecency(st, d);
+  assert.equal(col('2027-01-11').cuadriceps.color, '#C4FF30');
+  assert.equal(col('2027-01-12').cuadriceps.color, '#C4FF30');
+  assert.equal(col('2027-01-13').cuadriceps.color, '#90AC44');
+  assert.equal(col('2027-01-14').cuadriceps.color, '#59633F');
+  assert.equal(col('2027-01-15').cuadriceps.color, '#414751');
+  assert.equal(col('2027-01-12').gluteos.color, '#C4FF30');     // indirecta también cuenta
+  assert.equal(col('2027-01-12').pecho.label, 'Sin datos');
+  const extra = [sess('J', '2027-01-14'), set('J', '2027-01-14', 'gemelos', 80, 12, 1)];
+  st = E.replay([...evs, ...extra]);
+  assert.equal(E.muscleRecency(st, '2027-01-14').gemelos.color, '#C4FF30');
+  assert.equal(E.muscleRecency(st, '2027-01-14').cuadriceps.color, '#59633F');
+  st = E.replay([...evs, ...extra, ev('DEL', { id: extra[1].payload.id })]);   // deshacer restaura la fecha anterior
+  assert.equal(E.muscleRecency(st, '2027-01-14').gemelos.date, '2027-01-11');
+});
+
+ok('0.5 mapa ignora calentamientos, RIR 4+ y fechas futuras', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-12'), set('a', '2027-01-12', 'prensa', 60, 10, 5, { warmup: true }), set('a', '2027-01-12', 'curl_sentado', 40, 10, 4), set('a', '2027-01-20', 'press_banca', 80, 8, 1)]);
+  const r = E.muscleRecency(st, '2027-01-13');
+  assert.equal(r.cuadriceps.date, null); assert.equal(r.isquios.date, null); assert.equal(r.pecho.date, null);
+});
+
+ok('0.5 días de calendario: 23:50 y 00:10 son días distintos aunque pasen 20 minutos', () => {
+  assert.equal(E.daysBetween('2027-03-27', '2027-03-28'), 1);
+  assert.equal(E.daysBetween('2027-03-27', '2027-03-31'), 4);   // cruza el cambio de hora
+});
+
+ok('0.5 detalle de músculo y desglose semanal', () => {
+  seq = 0;
+  const st = E.replay([sess('a', '2027-01-12'), set('a', '2027-01-12', 'press_banca', 80, 8, 1), set('a', '2027-01-12', 'triceps_polea', 30, 12, 1)]);
+  const d = E.muscleDetail(st, 'triceps', '2027-01-13');
+  assert.equal(d.last.direct, 1); assert.equal(d.last.indirect, 1); assert.equal(d.days, 1); assert.equal(d.week.frac, 1.5);
+  const b = E.weekBreakdown(st, '2027-01-11', 'triceps');
+  assert.equal(b.length, 2); assert.equal(b[0].direct, 1);
+});
+
+ok('0.5 resumen comparable: porcentaje y último punto de la curva coinciden; sin pares no inventa', () => {
+  seq = 0;
+  let st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 10, 1)]);
+  let p = E.periodSummary(st, '2027-01-20', '12s');
+  assert.equal(p.overall, null); assert.equal(p.single.length, 1); assert.equal(p.curve.length, 0);
+  st = E.replay([sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 10, 1), sess('b', '2027-01-19'), set('b', '2027-01-19', 'prensa', 120, 11, 1)]);
+  p = E.periodSummary(st, '2027-01-20', '12s');
+  assert.ok(p.overall > 0); assert.equal(p.curve.at(-1).value, Math.round((100 + p.overall) * 10) / 10);
+});
+
+ok('0.5 respaldo: verificación en memoria y CSV sin fotos', () => {
+  seq = 0;
+  const evs = [sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 120, 10, 1), ev('PHOTO', { id: 'q', date: '2027-01-05', data: 'data:image/jpeg;base64,xx' })];
+  const v = E.verifyBackup(evs);
+  assert.ok(v.ok); assert.equal(v.counts.series, 1); assert.equal(v.counts.fotos, 1);
+  const bad = E.verifyBackup([{ ...evs[0] }, { ...evs[1], seq: evs[0].seq }]);
+  assert.equal(bad.ok, false);
+  const csv = E.exportCSV(E.replay(evs));
+  assert.ok(csv.startsWith('fecha,')); assert.ok(!csv.includes('base64')); assert.equal(csv.trim().split('\n').length, 2);
+});
+
+ok('0.5 meta por ejercicio: 135 de 150 con las mismas reps = 90 %', () => {
+  seq = 0;
+  const st = E.replay([ev('EX_PREF', { exId: 'prensa', goal: { load: 150, reps: 8 } }), sess('a', '2027-01-05'), set('a', '2027-01-05', 'prensa', 135, 8, 1), set('a', '2027-01-05', 'prensa', 140, 5, 0)]);
+  const g = E.goalProgress(st, 'prensa');
+  assert.equal(g.best, 135); assert.equal(g.pct, 90);
+});
+
 console.log('\nTodas las pruebas OK');
