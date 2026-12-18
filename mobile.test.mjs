@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import * as E from './engine.js';
+import * as M from './mobile.js';
+import {readFileSync} from 'node:fs';
+const {numeric,invalidSet,monthGrid,comparePeriod,totals}=M;
+assert.equal(numeric('72,5'),72.5);
+for(const value of ['','-1','1kg','2.3.4','12e3','1,2.4',null])assert.equal(numeric(value),null);
+assert.ok(invalidSet({load:null,reps:10}));
+assert.ok(invalidSet({load:12,reps:1.5}));
+assert.equal(invalidSet({load:0,reps:10}),'');
+assert.ok(invalidSet({load:20,reps:10,drops:[{load:1,reps:null}]}));
+assert.equal(monthGrid('2028-02-01').includes('2028-02-29'),true);
+const tl=[{date:'2026-12-30',e1rm:120},{date:'2027-01-03',e1rm:130}];
+for(const key of ['first','month','four'])assert.deepEqual(comparePeriod(tl,key==='four'?'2027-01-28':'2027-01-08',key),tl);
+assert.deepEqual(totals([{load:10,reps:3,unit:'kg'},{load:2,reps:4,unit:'placas'}]),[['kg',30],['placas',8]]);
+console.log('OK: carga, repeticiones, drops, calendario, comparaciones y unidades');
+// Prueba de renderizado de plantillas sin tocar IndexedDB.
+import * as charts from './charts.js';
+import {muscleMap} from './body.js';
+const source=readFileSync(new URL('./app.js',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace('export const APP_VERSION','const APP_VERSION').split("document.addEventListener('click'")[0];
+const values=new Map();
+const localStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+const data={...M,...charts,muscleMap,E,localStorage,assert,document:{querySelector:()=>null,addEventListener(){}},window:{addEventListener(){}}};
+new Function(...Object.keys(data),source+`
+for(const v of [vHoy,vCuerpo,vProgreso,vSemana,vAjustes])assert.ok(v().length);
+const date=today(),dayId=E.nextRefDay(ST),plan=E.planDay(ST,dayId,date).items;
+let count=0;
+const ev=(type,payload)=>({type,payload,seq:++count,id:'e'+count,ts:new Date().toISOString(),v:1});
+let events=[ev('SESSION_START',{id:'demo',dayId,date,plan,gymId:'g1'})];
+ST=E.replay(events);
+initDraft('i0');Object.assign(UI.draft,{load:72.5,rir:1,reps:10});saveDraft();
+initDraft('i1');initDraft('i0');
+assert.equal(UI.draft.load,72.5);assert.equal(UI.draft.rir,1);
+assert.ok(vLog().includes('72,5'));
+events.push(ev('SET',{...UI.draft,id:'test',date,unit:'kg',gymId:'g1'}));
+ST=E.replay(events);initDraft('i0');assert.ok(vLog().includes('Última serie'));
+UI.sdraft={fb:{}};assert.ok(sheetEnd().includes('725'));
+for(const k of ['prefs','profile','equipo','plan','datos']){UI.ajustes=k;assert.ok(vAjustes().length)}
+events.push(ev('SESSION_END',{id:'demo'}),ev('WEIGHT',{date,kg:80,id:'w'}));
+ST=E.replay(events);
+assert.ok(finishCard('demo').includes('725'));
+for(const v of [vHoy,vCuerpo,vSemana,progResumen,progEjercicios,progMusculos])assert.ok(v().length);
+assert.ok(vSemana().includes('Informe semanal'));
+console.log('OK: plantillas, borradores por ejercicio, cierre, progreso y preferencias');
+`)(...Object.values(data));

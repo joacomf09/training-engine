@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Training">
+<meta name="apple-mobile-web-app-title" content="FORZA">
 <meta name="theme-color" content="#0C0D10">
-<title>Training Engine</title>
+<title>FORZA</title>
 <meta name="claude:search" content="Registro de entrenamiento de pesas para el iPhone: mapa muscular por días desde el último entrenamiento, objetivos de progresión con el dato a mejorar en verde lima, registro de series con dos tarjetas de peso y repeticiones, temporizador de descanso circular con modo flotante, superseries, récords, calentamiento y discos. Progreso con resumen, ejercicios y músculos. Diseño grafito y verde lima.">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="forza-180.png">
+<link rel="icon" href="forza-192.png">
 <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('te.theme'))||'dark'}catch{}</script>
 <style>
 /* Fuentes locales (OFL): funcionan sin conexión. Chakra Petch = títulos y cifras (opción C); Inter = texto. */
@@ -285,6 +285,52 @@ table.t th{color:var(--sub);font-weight:600;font-size:.75rem}
 .empty .btn{margin-top:12px}
 .srlist{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .err{color:var(--bad);font-size:.8125rem}
+.brand{font-size:1.55rem;font-style:normal;letter-spacing:.025em}
+.brand img{border-radius:11px}
+.newmap svg.mmap{max-height:30vh}
+.btn.small,.chip.s,.link,.subtabs button,.toggle button,.ringrow .adj button,.machine,.hscroll button,summary{min-height:44px}
+summary{display:flex;align-items:center;gap:8px;cursor:pointer}
+summary:before{content:'›';color:var(--hi)}
+details[open]>summary:before{transform:rotate(90deg)}
+.tiny,.goal .why,.legend{font-size:.875rem}
+nav.tabs button{font-size:.75rem}
+body.logging #float{bottom:calc(82px + env(safe-area-inset-bottom))}
+body.logging.floating .dock{position:fixed;bottom:0;left:var(--pad);right:var(--pad);max-width:588px;margin:auto}
+body.logging.floating{padding-bottom:calc(180px + env(safe-area-inset-bottom))}
+body:not(.logging) #float{bottom:calc(72px + env(safe-area-inset-bottom))}
+body:not(.logging):has(#cta:not([hidden])) #float{bottom:calc(146px + env(safe-area-inset-bottom))}
+body:has(#sheet:not(:empty)) #float{visibility:hidden}
+body.still *{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:no-preference){.countdown .ring .t,.countdown #float .t{animation:pulseF 1s ease-in-out infinite}.toast.pr{animation:pulseF .6s ease-out}}
+@keyframes pulseF{50%{color:var(--hi);transform:scale(1.035)}}
+.compare{position:relative;aspect-ratio:3/4;max-height:56vh;margin:12px auto;overflow:hidden;background:#111}
+.compare img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.compare img+img{clip-path:inset(0 0 0 var(--cut,50%));background:#111}
+.compare:after{content:'';position:absolute;left:var(--cut,50%);height:100%;width:2px;background:var(--accent)}
+.month{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;gap:2px}
+.month button{min-height:44px;border:0;border-radius:9px;color:var(--ink);background:var(--soft);padding:0}
+.month button:disabled{background:transparent;color:var(--mute)}
+.month .trained{background:var(--accent);color:#101214}
+.month .current{outline:2px solid var(--hi);outline-offset:-2px}
+.pref{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;border-bottom:1px solid var(--line)}
+.pref input[type=checkbox]{width:24px;height:24px;accent-color:var(--accent)}
+.subtabs{display:flex;flex-wrap:wrap}
+.subtabs button{flex:1 0 auto;padding:0 10px}
+@media(max-width:380px){.vcard input{font-size:1.65rem}#float{gap:4px;padding:7px}#float button{min-width:44px}.month{gap:0}}
+
+.ranges button,.btn.small,.machineRow,.chip.s,.pm button,.seg button,.toggle button,.ringrow .adj button,.sets button{min-height:44px}
+input:not([type=checkbox]):not([type=range]),select,textarea{font-size:max(16px,1rem)}
+.vcard input[data-f]{font-size:clamp(1.55rem,7.6vw,2.25rem)}
+.field input,.field select{max-width:100%}
+body.logging.floating .dock{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+#app input[data-f]{scroll-margin-block:85px 185px}
+body.logging:has(input:focus) #float{display:none}
+.newmap svg.mmap{min-height:210px}
+@media(max-width:370px){.brand{font-size:1.2rem}.month button{font-size:.875rem}.grid2:has(.field){grid-template-columns:1fr}}
+.toast.on{max-width:calc(100vw - 28px)}
+body.floating .toast.on{bottom:calc(225px + env(safe-area-inset-bottom))}
+#app .ranges button{font-size:.8125rem;padding:0 2px}
+@media(max-width:360px){.ranges{display:flex;flex-wrap:wrap}.ranges button{flex:1 0 29%}}
 </style>
 </head>
 <body>

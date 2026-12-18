@@ -839,7 +839,7 @@ export function makeBackup(events, appVersion) {
 }
 export function parseBackup(text) {
   const j = JSON.parse(text);
-  if (j.app !== 'training-engine' || !Array.isArray(j.events)) throw new Error('No es un respaldo de Training Engine');
+  if (j.app !== 'training-engine' || !Array.isArray(j.events)) throw new Error('Respaldo incompatible con FORZA');
   if (j.schema_version > SCHEMA_VERSION) throw new Error('El respaldo es de una versión más nueva de la app: actualizá primero');
   return j.events;
 }
@@ -847,7 +847,7 @@ export function parseBackup(text) {
 // Texto para auditar con una IA: contexto + CSV de series.
 export function exportForAI(state, today) {
   const r = routine(state);
-  const head = `Datos de Training Engine al ${today}. Rutina activa: ${r ? r.name : 'ninguna'}. Fase: ${state.settings.phase || 's/d'}.
+  const head = `Datos de FORZA al ${today}. Rutina activa: ${r ? r.name : 'ninguna'}. Fase: ${state.settings.phase || 's/d'}.
 Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Conteo fraccional: indirectas = ${state.settings.indirect}.
 Analizá progresión por ejercicio, volumen semanal por músculo y estancamientos. Separá lo demostrado de lo supuesto.`;
   const rows = ['fecha,ejercicio,carga,unidad,reps,rir,calentamiento,drops,molestia'];

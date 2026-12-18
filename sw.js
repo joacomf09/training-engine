@@ -1,10 +1,10 @@
 // Cada versión instala una copia completa antes de retirar la anterior.
-const C = 'training-engine-v8';
+const C = 'training-engine-v9';
 const shell = [
-  'index.html', 'app.js', 'engine.js', 'body.js','atlas.webp', 'charts.js', 'manifest.webmanifest',
+  'index.html', 'app.js', 'engine.js', 'body.js','mobile.js','atlas.webp', 'charts.js', 'manifest.webmanifest',
   'fonts/chakra-petch-latin-600-normal.woff2', 'fonts/chakra-petch-latin-700-normal.woff2',
   'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-600-normal.woff2',
-  'fonts/inter-latin-700-normal.woff2', 'icon-180.png', 'icon-192.png', 'icon-512.png'
+  'fonts/inter-latin-700-normal.woff2', 'forza-180.png', 'forza-192.png', 'forza-512.png'
 ];
 const scope = self.registration.scope;
 const urls = new Set(shell.map(p => new URL(p, scope).href));
