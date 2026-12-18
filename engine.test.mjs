@@ -528,7 +528,26 @@ ok('0.5.1 molestias repetidas bloquean +1, AMRAP y ajustes intra', () => {
     assert.equal(s.reps,10);
     assert.ok(s.rir > 0);
   }
-  assert.equal(E.intraSuggestion(st,'prensa',{lo:12},'c'),null);
+  // 0.5.2: el ajuste entre series sigue activo con molestias, nunca sube y ofrece bajar
+  const r = E.intraSuggestion(st,'prensa',{lo:12},'c');
+  assert.equal(r.kind,'ajuste'); assert.ok(r.options.every(o => o.load <= 120)); assert.ok(r.options.some(o => o.load < 120));
+});
+ok('0.5.2 con molestias se permite bajar 8 % y consolidar; solo se bloquean aumentos', () => {
+  seq = 0;
+  const st = E.replay([sess('a','2027-01-05'), set('a','2027-01-05','prensa',120,7,1,{pain:'rodilla'}), sess('b','2027-01-08'), set('b','2027-01-08','prensa',120,7,1,{pain:'rodilla'})]);
+  const s = E.suggestion(st,'prensa',{sets:1,lo:10,hi:12,rir:1});
+  assert.equal(s.kind,'bajar'); assert.ok(s.load < 120);
+  const st2 = E.replay([sess('a','2027-01-05'), set('a','2027-01-05','prensa',120,12,0,{pain:'rodilla'}), sess('b','2027-01-08'), set('b','2027-01-08','prensa',120,12,0,{pain:'rodilla'})]);
+  assert.equal(E.suggestion(st2,'prensa',{sets:1,lo:10,hi:12,rir:1}).kind,'consolidar');
+});
+ok('0.5.2 asignar máquina a series antiguas (SET_EDIT machine) las vuelve comparables', () => {
+  seq = 0;
+  const evs = [sess('a','2027-01-05'), set('a','2027-01-05','prensa',120,10,1), ev('EX_PREF',{exId:'prensa',machines:{g1:'Prensa 45°'}})];
+  let st = E.replay(evs);
+  assert.equal(E.exposures(st,'prensa').length, 0);
+  assert.deepEqual(E.machinesOf(st,'prensa').map(m => [m.name, m.n]), [['',1],['Prensa 45°',0]]);
+  st = E.replay([...evs, ev('SET_EDIT',{id: st.sets[0].id, machine:'Prensa 45°'})]);
+  assert.equal(E.exposures(st,'prensa').length, 1);
 });
 ok('0.5.1 dos prensas del mismo gimnasio y series antiguas quedan separadas', () => {
   const day = '2027-01-05';

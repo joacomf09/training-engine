@@ -448,7 +448,7 @@ export function replay(events) {
     }
   }
   // Correcciones: cada SET_EDIT reemplaza solo los campos que trae; la serie conserva id, orden y fecha.
-  const EDITABLE = ['load', 'reps', 'rir', 'warmup', 'drops', 'pain', 'exId'];
+  const EDITABLE = ['load', 'reps', 'rir', 'warmup', 'drops', 'pain', 'exId', 'machine'];
   for (const e of edits) { const s = st.sets.find(x => x.id === e.id); if (!s) continue; for (const k of EDITABLE) if (k in e) s[k] = e[k]; s.edited = e.ts; }
   st.sets = st.sets.filter(s => !deleted.has(s.id) && !deleted.has(s.sessionId));
   // Con un solo gimnasio configurado, una serie sin gimnasio es inequívoca.
@@ -545,6 +545,13 @@ const GYM_BOUND = new Set(['maquina', 'polea', 'disco', 'smith']);
 export function machineFor(state, exId, gymId = state.settings.activeGym) {
   return gymBound(state, exId) ? state.exPrefs[exId]?.machines?.[gymId] || '' : '';
 }
+// Máquinas con historial (o elegidas) para un ejercicio en un gimnasio, con cuántas series tiene cada una.
+export function machinesOf(state, exId, gymId = state.settings.activeGym) {
+  const m = new Map();
+  for (const s of state.sets) if (s.exId === exId && !s.warmup && s.gymId === gymId) m.set(s.machine || '', (m.get(s.machine || '') || 0) + 1);
+  const cur = machineFor(state, exId, gymId); if (!m.has(cur)) m.set(cur, 0);
+  return [...m.entries()].map(([name, n]) => ({ name, n, current: name === cur })).sort((a, b) => (a.name === '' ? -1 : b.name === '' ? 1 : a.name.localeCompare(b.name, 'es')));
+}
 export function ctxKey(state, exId, unit, gymId, machine = '') {
   const ex = exInfo(state, exId);
   return GYM_BOUND.has(ex.equip) ? `${unit}@${gymId || '?'}${machine ? '#' + encodeURIComponent(machine) : ''}` : String(unit);
@@ -615,10 +622,15 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   const prevBest = atTop.find(s => +s.reps === maxReps);
   const prevRef = { load: top, reps: maxReps, rir: prevBest?.rir ?? null, date: last.date };
   const painHold = painRepeated(xs);
-  const out = r => ({ ...r, prev: prevRef, focus: r.focus ?? (r.load != null && r.load !== top ? 'load' : r.reps != null && r.reps > maxReps ? 'reps' : null), painHold });
-  // Este bloqueo precede tanto al AMRAP como a la progresión ordinaria.
-  if (painHold) return out({ load: top, reps: maxReps, rir: Math.max(1, target),
-    kind: 'molestia', focus: null, why: 'Molestias en al menos 2 de las últimas 3 sesiones. Se pausa la progresión. Revisá el ejercicio antes de seguir.' });
+  const base = r => ({ ...r, prev: prevRef, focus: r.focus ?? (r.load != null && r.load !== top ? 'load' : r.reps != null && r.reps > maxReps ? 'reps' : null), painHold });
+  // 0.5.2: con molestias en 2 de las últimas 3 sesiones se suspenden solo las propuestas de AUMENTO
+  // (más carga o más repeticiones). Bajar, consolidar o repetir siguen disponibles (brief p. 11, punto 05).
+  const out = r => {
+    const up = (r.load != null && r.load > top) || (r.load === top && r.reps != null && r.reps > maxReps);
+    if (painHold && up) return base({ load: top, reps: maxReps, rir: Math.max(1, target), kind: 'molestia', focus: null,
+      why: `Molestias en 2 de las últimas 3 sesiones: no propongo subir. Repetí ${fmt(top)} × ${maxReps} o bajá si molesta. Revisalo con Cayo.` });
+    return base(r);
+  };
   if (item.amrap || item.hi == null) {
     return out({ load: top, reps: maxReps + 1, rir: 0, kind: 'superar', why: `Al fallo: la última vez ${maxReps} reps con ${fmt(top)}. Buscá ${maxReps + 1}.` });
   }
@@ -653,7 +665,6 @@ export function painRepeated(xs) { return xs.slice(-3).filter(x => x.sets.some(s
 // Nunca sube por una sola serie buena; si quedó bajo el rango o más cerca del fallo que el objetivo,
 // ofrece mantener o bajar un paso y explica por qué.
 export function intraSuggestion(state, exId, item = {}, sessionId) {
-  if (painRepeated(exposures(state, exId).filter(x => x.sessionId !== sessionId))) return null;
   const key = currentKey(state, exId);
   const done = state.sets.filter(s => s.sessionId === sessionId && s.exId === exId && !s.warmup && setKey(state, s) === key).sort((a, b) => a.seq - b.seq);
   const last = done.at(-1); if (!last) return null;

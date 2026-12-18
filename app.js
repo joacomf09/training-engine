@@ -3,7 +3,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.5.1';
+export const APP_VERSION = '0.5.2';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -222,7 +222,7 @@ function renderCTA() {
   if (UI.tab !== 'hoy' || UI.screen) { el.hidden = true; return; }
   el.hidden = false;
   if (open && !open.stale) el.innerHTML = `<button class="btn primary block" data-a="backToSession">Continuar sesión · <span class="swclock">${hms(E.sessionElapsed(open).ms)}</span></button>`;
-  else { const nx = E.nextRefDay(ST); el.innerHTML = `<button class="btn primary block" data-a="start" data-v="${nx}">Empezar sesión</button>`; }
+  else { const nx = UI.hoyDay || E.nextRefDay(ST); el.innerHTML = `<button class="btn primary block" data-a="start" data-v="${nx}">Empezar ${esc(E.refDay(nx)?.name || 'sesión')}</button>`; }
 }
 function hms(ms) { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0'); }
 
@@ -244,7 +244,7 @@ function liftHTML(load, reps, unit, focus, cls = 'v') {
 }
 function focusMsg(sug) {
   if (!sug || !sug.prev) return '';
-  if (sug.kind === 'molestia') return 'Progresión pausada por molestias';
+  if (sug.kind === 'molestia') return 'Sin aumentos por molestias';
   if (sug.focus === 'reps') { const d = sug.reps - sug.prev.reps; return `Sumá ${d} ${d === 1 ? 'repetición' : 'repeticiones'}`; }
   if (sug.focus === 'load') { const d = Math.round((sug.load - sug.prev.load) * 100) / 100; return d > 0 ? `Subí ${f(d)} ${UNIT[E.exInfo(ST, sug.exId)?.unit] || 'kg'}` : `Bajá a ${f(sug.load)}`; }
   return sug.kind === 'consolidar' ? 'Consolidá la marca' : 'Repetí la marca';
@@ -404,13 +404,13 @@ function findItem(slot) {
   const { items } = sessionItems(open);
   return { open, items, it: items.find(i => i.slot === slot) || { slot, ex: null, free: true, sets: 3, lo: 8, hi: 12, rir: 1 } };
 }
-function machineSelector(exId) {
+// Máquina del ejercicio en el gimnasio activo (solo máquinas, poleas, máquinas de discos y Smith).
+function machineRow(exId, readOnly = false) {
   if (!E.gymBound(ST, exId)) return '';
-  const selected = E.machineFor(ST, exId);
-  const ids = ['', ...Array.from({ length: 20 }, (_, i) => String(i + 1))];
-  return `<label class="field"><span class="tiny">Máquina · ${esc(E.activeGym(ST).name)}</span>
-    <select data-a="machine" data-v="${esc(exId)}">${ids.map(id =>
-      `<option value="${id}" ${selected === id ? 'selected' : ''}>${id ? 'Máquina ' + id : 'Sin identificar'}</option>`).join('')}</select></label>`;
+  const cur = E.machineFor(ST, exId);
+  const label = `Máquina: <b>${cur ? esc(cur) : 'sin identificar'}</b> · ${esc(E.activeGym(ST).name)}`;
+  return readOnly ? `<p class="tiny">${label}. Se cambia desde el registro de la serie.</p>`
+    : `<button class="btn small block" style="margin:8px 0;text-align:left" data-a="machineSheet" data-v="${esc(exId)}">${label} ▾</button>`;
 }
 function initDraft(slot, exId) {
   const { open, it } = findItem(slot); if (!open) return;
@@ -451,9 +451,9 @@ function vLog() {
   const ctxs = E.contexts(ST, d.exId).filter(x => !x.current);
   const day = E.refDay(open.dayId);
   let h = `<div class="top"><button class="back" data-a="close" aria-label="Volver a la sesión">${ICON.back}${esc(day?.name || 'Sesión')}</button><span class="swclock sub" style="font-family:var(--disp);font-weight:700"></span></div>
-    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${d.warmup ? 'Aproximación' : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${sug.painHold ? 'Progresión pausada' : esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}</div></div>`;
+    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${d.warmup ? 'Aproximación' : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}${sug.painHold ? '<span class="pill sore">Sin aumentos: molestias</span>' : ''}</div></div>`;
   if (restPanelOn) return h + restPanel(c) + setsTable(c) + `<div style="height:20px"></div>`;
-  h += machineSelector(d.exId);
+  h += machineRow(d.exId);
   // gráfico contextual con degradado (cada punto = una sesión comparable)
   if (tl.length) h += `<div class="chartcard"><div class="cap"><span>Carga máxima · ${plural(tl.length, 'sesión', 'sesiones')}</span><span>${esc(UNIT[ex.unit])}</span></div>${areaChart({ points: tl.map(x => ({ label: fshort(x.date), y: x.top, id: x.sessionId })), h: 96, tap: 'ptSession', label: `Carga máxima de ${ex.name} en las últimas sesiones comparables`, yFmt: v => f(Math.round(v * 10) / 10) })}</div>`;
   else if (ctxs.length) h += `<div class="note">Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} de este ejercicio en otra máquina, unidad o gimnasio: no se comparan con esta.</div>`;
@@ -710,7 +710,17 @@ function sheetPlanWhy() {
   const it = UI.sdraft.it, ex = E.exInfo(ST, it.ex), sug = E.suggestion(ST, it.ex, it);
   return `${sheetHead(esc(ex.name))}<p class="sub">${esc(prescription(it))}${it.anchor ? ' · ejercicio fijo: mide tu progresión' : ''}</p>${it.why ? `<p class="tiny">Volumen antes de hoy: ${esc(it.why)}</p>` : ''}<div class="note">${esc(sug.why)}</div>${it.note ? `<p class="tiny">${esc(it.note)}</p>` : ''}<button class="btn block" data-a="progEx" data-v="${it.ex}">Ver progreso</button>`;
 }
-const SHEETS = { muscle: sheetMuscle, swim: sheetSwim, body: sheetBody, measure: sheetMeasure, weight: sheetWeight, end: sheetEnd, session: sheetSession, editSet: sheetEditSet, picker: sheetPicker, gymPick: sheetGymPick, gymEdit: sheetGymEdit, photoCmp: sheetPhotoCmp, exportS: sheetExport, confirmImport: sheetConfirmImport, paste: sheetPaste, ai: sheetAI, planWhy: sheetPlanWhy };
+function sheetMachine() {
+  const exId = UI.sdraft.exId, ex = E.exInfo(ST, exId), list = E.machinesOf(ST, exId), cur = E.machineFor(ST, exId);
+  const loose = list.find(m => m.name === '')?.n || 0;
+  return `${sheetHead('Máquina')}<p class="sub">${esc(ex.name)} en ${esc(E.activeGym(ST).name)}. Cada máquina tiene su propio historial: dos prensas distintas no se comparan entre sí.</p>
+    <div class="list">${list.map(m => `<button class="item" style="min-height:52px" data-a="machinePick" data-v="${esc(m.name)}"><div class="grow"><div class="name">${m.name ? esc(m.name) : 'Sin identificar'}</div><div class="tiny">${plural(m.n, 'serie', 'series')} con historial</div></div>${m.current ? '<span class="pill acc">en uso</span>' : ''}</button>`).join('')}</div>
+    <label class="field" style="margin-top:12px"><span class="tiny">Nueva máquina (un nombre que reconozcas: ubicación, marca, ángulo)</span><input data-s="mname" maxlength="40" placeholder="p. ej. Prensa 45° del fondo" autocomplete="off"></label>
+    <button class="btn block" data-a="machineNew">Usar esta máquina nueva</button>
+    ${loose && !cur ? `<p class="note"><b>Ojo:</b> si elegís una máquina con nombre, tus ${plural(loose, 'serie anterior', 'series anteriores')} sin identificar dejan de compararse con las nuevas, salvo que las asignes a esa máquina.</p>` : ''}
+    ${loose && cur ? `<div class="note adj"><b>${plural(loose, 'serie', 'series')} sin máquina</b> quedan fuera de la comparación con «${esc(cur)}». Si las hiciste en esta misma máquina, asignalas: vuelven a contar para progresión y récords.<div style="margin-top:8px"><button class="btn small" data-a="machineAssign">Asignar a «${esc(cur)}»</button></div></div>` : ''}`;
+}
+const SHEETS = { machine: sheetMachine,  muscle: sheetMuscle, swim: sheetSwim, body: sheetBody, measure: sheetMeasure, weight: sheetWeight, end: sheetEnd, session: sheetSession, editSet: sheetEditSet, picker: sheetPicker, gymPick: sheetGymPick, gymEdit: sheetGymEdit, photoCmp: sheetPhotoCmp, exportS: sheetExport, confirmImport: sheetConfirmImport, paste: sheetPaste, ai: sheetAI, planWhy: sheetPlanWhy };
 function renderSheet() {
   const el = $('#sheet');
   if (!UI.sheet) { el.className = ''; el.innerHTML = ''; return; }
@@ -784,7 +794,7 @@ function progEjercicios() {
   const ex = E.exInfo(ST, P.ex);
   const all = E.exerciseTimeline(ST, P.ex), tl = all.filter(x => x.date >= from);
   let h = `<label class="field"><select class="big" data-a="progExSel" aria-label="Ejercicio">${trained.map(x => `<option value="${x.id}" ${x.id === P.ex ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
-  h += machineSelector(P.ex);
+  h += machineRow(P.ex, true);
   const ctxs = E.contexts(ST, P.ex).filter(x => !x.current);
   if (ctxs.length) h += `<p class="tiny">Se muestran solo las series en ${esc(UNIT_LONG[ex.unit])}${E.gymBound(ST, P.ex) ? ` en ${esc(E.activeGym(ST).name)}` : ''}. Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} en otro contexto que no se comparan.</p>`;
   if (!tl.length) return h + `<div class="card empty">Sin sesiones de ${esc(ex.name)} en este período.</div>`;
@@ -807,7 +817,7 @@ function progEjercicios() {
     <details><summary class="tiny">Ver como tabla</summary><table class="t"><tr><th>Fecha</th><th>Valor</th></tr>${pts.filter(p => p.y != null).map(p => `<tr><td>${p.label}</td><td class="num">${f(Math.round(p.y * 10) / 10)}</td></tr>`).join('')}</table></details></div>`;
   // próximo hito y meta
   const it = E.refItem(P.ex), sug = { ...E.suggestion(ST, P.ex, it), exId: P.ex }, goal = E.goalProgress(ST, P.ex), st = E.stallInfo(ST, P.ex);
-  h += `<div class="grid2"><div class="card tight"><div class="kicker">Próximo hito</div>${sug.load != null ? liftHTML(sug.load, sug.reps, ex.unit, sug.focus, 'lift s') : '<div class="sub">Definí una carga inicial</div>'}<div class="tiny">${esc(focusMsg(sug))}${sug.painHold ? '' : ' · ' + esc(rx(it))}</div></div>
+  h += `<div class="grid2"><div class="card tight"><div class="kicker">Próximo hito</div>${sug.load != null ? liftHTML(sug.load, sug.reps, ex.unit, sug.focus, 'lift s') : '<div class="sub">Definí una carga inicial</div>'}<div class="tiny">${esc(focusMsg(sug))} · ${esc(rx(it))}</div></div>
     <div class="card tight"><div class="kicker">Meta</div>${goal ? `<div class="lift s">${goal.pct ?? 0} %</div><div class="tiny">${f(goal.best ?? 0)} de ${f(goal.load)} ${UNIT[ex.unit]} con ≥ ${goal.reps} reps, mismo equipo</div>` : '<div class="sub">Sin meta. Se define en el registro › Más opciones.</div>'}</div></div>`;
   if (st.stalled) h += `<div class="note adj"><b>Sin avance en 3 sesiones.</b> ${st.recent.map(r => `${fshort(r.date)}: ${r.sets.map(s => `${f(s.load)}×${s.reps}${s.rir != null ? ' R' + s.rir : ''}`).join(', ')}`).join(' · ')}. Revisá equipo, técnica o meta con Cayo.</div>`;
   const prs = E.prHistory(ST, P.ex).filter(p => p.date >= from);
@@ -1035,12 +1045,25 @@ const A = {
   unsuper: async el => { readDraftInputs(); const o = E.openSession(ST); await emit('SUPERSET', { sessionId: o.id, a: UI.draft.slot, b: el.dataset.v, off: true }); },
   exNote: el => emit('EX_PREF', { exId: el.dataset.v, note: el.value }, { silent: true }),
   goal: el => { const m = String(el.value).replace(',', '.').match(/([\d.]+)\s*[x×]\s*(\d+)/i); if (!el.value.trim()) return emit('EX_PREF', { exId: el.dataset.v, goal: null }, { silent: true }); if (!m) return toast('Escribí la meta como 150 x 8'); emit('EX_PREF', { exId: el.dataset.v, goal: { load: +m[1], reps: +m[2] } }, { silent: true }); toast('Meta guardada'); },
-  machine: async el => {
-    const exId = el.dataset.v, gym = ST.settings.activeGym;
-    const machines = { ...ST.exPrefs[exId]?.machines, [gym]: el.value };
-    await emit('EX_PREF', { exId, machines }, { silent: true });
+  machineSheet: el => { readDraftInputs(); openSheet('machine', { exId: el.dataset.v }); },
+  machinePick: async el => {
+    const exId = UI.sdraft.exId, gym = ST.settings.activeGym, name = el.dataset.v;
+    await emit('EX_PREF', { exId, machines: { ...ST.exPrefs[exId]?.machines, [gym]: name } }, { silent: true });
     if (UI.draft?.exId === exId && E.openSession(ST)?.id === UI.draft.sessionId) initDraft(UI.draft.slot, exId);
-    render(); toast('Historial separado por máquina');
+    renderSheet(); render(); toast(name ? `Máquina: ${name}` : 'Máquina sin identificar');
+  },
+  machineNew: async () => {
+    const name = ($('#sheet [data-s=mname]')?.value || '').trim().slice(0, 40);
+    if (!name) return toast('Escribí un nombre, p. ej. “Prensa 45° del fondo”');
+    A.machinePick({ dataset: { v: name } });
+  },
+  machineAssign: async el => {
+    if (!armed(el, 'Tocá otra vez para confirmar')) return;
+    const exId = UI.sdraft.exId, gym = ST.settings.activeGym, name = E.machineFor(ST, exId);
+    const ids = ST.sets.filter(s => s.exId === exId && s.gymId === gym && !s.machine).map(s => s.id);
+    await emitMany(ids.map(id => ['SET_EDIT', { id, machine: name }]), { silent: true });
+    if (UI.draft?.exId === exId) initDraft(UI.draft.slot, exId);
+    renderSheet(); render(); toast(`${plural(ids.length, 'serie', 'series')} asignadas a ${name}`);
   },
   unit: async el => {
     const { slot, exId } = UI.draft;
