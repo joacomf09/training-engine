@@ -3,7 +3,7 @@
 Registro de entrenamiento de pesas para el iPhone (PWA, sin servidor). Cuenta series duras por grupo muscular y semana, sugiere la carga de cada ejercicio por doble progresión, marca estancamientos y registra natación e InBody.
 
 - Los datos viven solo en el teléfono (IndexedDB, log de eventos que no se editan). **Borrar el ícono borra los datos: respaldá desde Ajustes.**
-- La rutina no está en este repo: se pega o se importa desde Ajustes.
+- No se cargan rutinas: cada sesión se arma con una referencia de las rutinas del entrenador (2 ejercicios fijos por día + accesorios según el volumen semanal que falta).
 - `engine.js` es el motor puro; pruebas con `node engine.test.mjs`.
 
 ## Publicar una versión

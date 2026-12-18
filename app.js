@@ -1,9 +1,8 @@
 // Training Engine — interfaz. La lógica vive en engine.js; acá solo se lee el estado y se emiten eventos.
 import * as E from './engine.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 const DB_NAME = 'training-engine', STORE = 'events';
-const ROUTINE_FILE = 'routine-cayo-2026-08.json';
 
 let db, EVENTS = [], ST = E.replay([]);
 const UI = { tab: 'hoy', week: null, sheet: null, draft: null, update: null };
@@ -75,7 +74,7 @@ async function checkUpdate(manual) {
 async function applyUpdate() {
   toast('Descargando…');
   try {
-    for (const p of ['app.js', 'engine.js', 'index.html', 'sw.js', 'manifest.webmanifest', ROUTINE_FILE]) await fetch(p, { cache: 'reload' });
+    for (const p of ['app.js', 'engine.js', 'index.html', 'sw.js', 'manifest.webmanifest']) await fetch(p, { cache: 'reload' });
     location.replace(location.pathname + '?v=' + UI.update);
   } catch { toast('No se pudo actualizar'); }
 }
@@ -110,29 +109,16 @@ function lastDoneByDay() {
   for (const s of Object.values(ST.sessions)) if (s.dayId && (!out[s.dayId] || s.date > out[s.dayId])) out[s.dayId] = s.date;
   return out;
 }
-function nextDayId(r) {
-  const sessions = Object.values(ST.sessions).filter(s => s.dayId && s.routineId === r.id).sort((a, b) => (a.start < b.start ? 1 : -1));
-  if (!sessions.length) return r.days[0].id;
-  const i = r.days.findIndex(d => d.id === sessions[0].dayId);
-  return r.days[(i + 1) % r.days.length].id;
-}
 function vHoy() {
-  const r = E.routine(ST);
   const open = E.openSession(ST);
-  if (open && !open.stale) return vSession(open, r);
+  if (open && !open.stale) return vSession(open);
   let h = `<h1>Hoy</h1>`;
   if (open?.stale) h += `<div class="card"><h3>Quedó una sesión abierta del ${fdate(open.date)}</h3><div class="row"><button class="btn" data-a="endStale">Cerrarla</button><button class="btn ghost" data-a="resume">Seguir en ella</button></div></div>`;
-  if (!r) {
-    return h + `<div class="card"><h3>Todavía no hay rutina</h3><p class="sub">Cargá la de Cayo de agosto 2026 o importá un archivo de rutina.</p>
-      <button class="btn primary block" data-a="loadCayo">Cargar rutina de Cayo (ago 2026)</button>
-      <button class="btn block" style="margin-top:8px" data-a="pasteSheet">Pegar rutina o respaldo</button></div>` + swimCard();
-  }
-  const last = lastDoneByDay(), nx = nextDayId(r);
-  h += `<p class="sub">${esc(r.name)} · tocá el día que vas a hacer</p><div class="days">` +
-    r.days.map((d, i) => `<button class="day ${d.id === nx ? 'next' : ''}" data-a="start" data-v="${d.id}"><span class="tiny">Día ${i + 1}${d.id === nx ? ' · toca hoy' : ''}</span><b>${esc(d.name)}</b><span class="tiny">${last[d.id] ? 'Último: ' + fdate(last[d.id]) : 'Sin hacer'}</span></button>`).join('') +
+  const last = lastDoneByDay(), nx = E.nextRefDay(ST);
+  h += `<p class="sub">Tocá el día que vas a hacer. La sesión se arma con el repertorio de Cayo según lo que te falta esta semana.</p><div class="days">` +
+    E.REFERENCE.days.map((d, i) => `<button class="day ${d.id === nx ? 'next' : ''}" data-a="start" data-v="${d.id}"><span class="tiny">Día ${i + 1}${d.id === nx ? ' · toca hoy' : ''}</span><b>${esc(d.name)}</b><span class="tiny">${last[d.id] ? 'Último: ' + fdate(last[d.id]) : 'Sin hacer'}</span></button>`).join('') +
     `</div><button class="btn block ghost" style="margin-top:8px" data-a="start" data-v="">Sesión libre</button>`;
-  h += swimCard() + backupNudge();
-  return h;
+  return h + swimCard() + backupNudge();
 }
 function swimCard() {
   const w = E.swimWeek(ST, E.weekStart(today()));
@@ -145,15 +131,15 @@ function backupNudge() {
   return `<div class="note">${ST.lastBackup ? `Último respaldo hace ${Math.floor(days)} días.` : 'Todavía no hiciste ningún respaldo.'} Si borrás el ícono sin respaldar, se pierde todo. <button class="btn small" data-a="export">Respaldar ahora</button></div>`;
 }
 
-function sessionItems(open, r) {
-  const day = r?.days.find(d => d.id === open.dayId);
-  const items = (day?.items || []).map((it, i) => ({ ...it, slot: 'i' + i }));
+function sessionItems(open) {
+  const day = E.refDay(open.dayId);
+  const items = (open.plan || []).map((it, i) => ({ ...it, slot: 'i' + i }));
   const sets = E.sessionSets(ST, open.id);
   const extra = [...new Set(sets.filter(s => s.slot?.startsWith('x')).map(s => s.slot))].map(slot => ({ ex: sets.find(s => s.slot === slot).exId, slot, free: true }));
   return { day, items: [...items, ...extra], sets };
 }
-function vSession(open, r) {
-  const { day, items, sets } = sessionItems(open, r);
+function vSession(open) {
+  const { day, items, sets } = sessionItems(open);
   const mins = Math.round((Date.now() - new Date(open.start)) / 6e4);
   let h = `<div class="row between"><h1>${esc(day ? day.name : 'Sesión libre')}</h1><span class="pill">${mins} min</span></div>`;
   h += `<p class="sub">${fdate(open.date)} · ${sets.filter(s => E.isHard(s, ST.settings)).length} series duras</p><div class="list">`;
@@ -168,7 +154,7 @@ function vSession(open, r) {
     const sugTxt = sug && sug.load != null && !it.warm ? ` · hoy ${f(sug.load)} × ${sug.reps}` : '';
     const count = it.warm ? done.length : work;
     const cls = it.warm ? 'warm' : count >= target && target ? 'done' : '';
-    h += `<button class="item ${cls}" data-a="openEx" data-v="${it.slot}"><div class="grow"><div class="name">${esc(ex.name)}</div><div class="sub">${esc(presc)}${esc(sugTxt)}</div></div><span class="pill ${count >= target && target ? 'ok' : ''}">${count}/${target || '·'}</span></button>`;
+    h += `<button class="item ${cls}" data-a="openEx" data-v="${it.slot}"><div class="grow"><div class="name">${esc(ex.name)}${it.anchor ? ' <span class="pill acc" style="font-size:11px;padding:2px 8px">fijo</span>' : ''}</div><div class="sub">${esc(presc)}${esc(sugTxt)}</div></div><span class="pill ${count >= target && target ? 'ok' : ''}">${count}/${target || '·'}</span></button>`;
   }
   h += `</div><div class="field" style="margin-top:12px"><select data-a="addEx"><option value="">+ Agregar otro ejercicio…</option>${exOptions()}</select></div>
   <button class="btn primary block" style="margin-top:8px" data-a="endSheet">Terminar sesión</button>
@@ -182,7 +168,7 @@ function exOptions(sel) {
 // ---------- hoja de registro de series ----------
 function findItem(slot) {
   const open = E.openSession(ST); if (!open) return null;
-  const { items } = sessionItems(open, E.routine(ST));
+  const { items } = sessionItems(open);
   return { open, it: items.find(i => i.slot === slot) || { slot, ex: null, free: true } };
 }
 function initDraft(slot, exId) {
@@ -210,6 +196,7 @@ function sheetLog() {
   const rirs = [0, 1, 2, 3, 4];
   return `<div class="row between"><select class="exsel grow" data-a="swapEx">${exOptions(d.exId)}</select><button class="btn small ghost" data-a="close">Cerrar</button></div>
   ${presc ? `<div class="sub">${esc(presc)}</div>` : ''}${it.note ? `<div class="tiny">${esc(it.note)}</div>` : ''}
+  ${it.anchor ? '<div class="tiny">Ejercicio fijo: no lo cambies, es el que mide tu progresión.</div>' : ''}${it.why ? `<div class="tiny">Antes de hoy: ${esc(it.why)}</div>` : ''}
   ${lastTxt ? `<div class="note"><b>Última vez</b> ${esc(lastTxt)}<br>${esc(sug.why)}</div>` : `<div class="note">${esc(sug.why)}</div>`}
   <div class="lbl"><span>Carga (${UNIT[ex.unit] || ex.unit})</span><select data-a="unit" style="border:0;background:none;color:var(--sub);font-size:13px">${Object.entries(UNIT).map(([k, l]) => `<option value="${k}" ${k === ex.unit ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   <div class="stepper"><button data-a="step" data-f="load" data-v="-1">−</button><input data-f="load" inputmode="decimal" value="${f(d.load)}"><button data-a="step" data-f="load" data-v="1">+</button></div>
@@ -329,11 +316,12 @@ function vProgreso() {
 
 // ---------- Ajustes ----------
 function vAjustes() {
-  const r = E.routine(ST), S = ST.settings;
+  const S = ST.settings;
   const lastW = ST.weights.at(-1);
   let h = `<h1>Ajustes</h1>`;
-  h += `<div class="card"><h3>Rutina</h3>${r ? `<p class="sub">${esc(r.name)} · ${r.author === 'cayo' ? 'de Cayo' : r.author === 'propia' ? 'propia' : esc(r.author || '')} · ${r.days.length} días</p>${r.note ? `<p class="tiny">${esc(r.note)}</p>` : ''}` : '<p class="sub">Sin rutina cargada.</p>'}
-    <div class="row wrap">${!ST.routines['cayo-2026-08'] ? '<button class="btn small" data-a="loadCayo">Cargar Cayo ago 2026</button>' : ''}<button class="btn small" data-a="pasteSheet">Pegar rutina o respaldo</button><label class="btn small" style="display:inline-flex;align-items:center">Importar rutina<input type="file" accept="application/json,.json" data-a="importRoutine" hidden></label></div></div>`;
+  h += `<div class="card"><h3>Cómo se arma cada sesión</h3><p class="sub">${esc(E.REFERENCE.name)}. Cada día tiene 2 ejercicios fijos (los que Cayo más repitió) para medir progresión, y accesorios de su repertorio según lo que le falta a cada músculo en la semana. Si repetís un día, repite los mismos accesorios.</p>
+    <details><summary>Ver series objetivo por día</summary><table>${E.REFERENCE.days.map(d => `<tr><td><b>${esc(d.name)}</b></td><td>${Object.entries(d.focus).map(([m, n]) => `${E.MUSCLE_LABEL[m]} ${n}`).join(' · ')}</td></tr>`).join('')}</table><p class="tiny">Propuesta para hablar con Cayo: más espalda (2 días), isquios y cuádriceps; menos brazos y antebrazos que la rutina de agosto 2026.</p></details>
+    <button class="btn small" data-a="pasteSheet" style="margin-top:8px">Pegar respaldo</button></div>`;
   h += `<div class="card"><h3>Fase y peso</h3><p class="tiny">Hasta conectar con NutriciOS, se cargan a mano.</p>
     <div class="grid2"><label class="field"><span class="tiny">Fase</span><select data-a="phase">${['', 'volumen', 'mantenimiento', 'definición'].map(p => `<option value="${p}" ${S.phase === p || (!S.phase && !p) ? 'selected' : ''}>${p || '—'}</option>`).join('')}</select></label>
     <label class="field"><span class="tiny">Desde</span><input type="date" data-a="phaseFrom" value="${S.phaseFrom || ''}"></label></div>
@@ -351,18 +339,11 @@ function vAjustes() {
 }
 
 // ---------- acciones ----------
-async function loadCayo() {
-  try {
-    const r = await (await fetch(ROUTINE_FILE, { cache: 'no-cache' })).json();
-    await emit('ROUTINE_VERSION', { ...r, effectiveFrom: today() });
-    toast('Rutina cargada');
-  } catch { openSheet('paste', { text: '' }); toast('Esta versión no trae la rutina: pegala'); }
-}
 function sheetPaste() {
-  return `<div class="row between"><h2 style="margin:0">Pegar rutina</h2><button class="btn small ghost" data-a="close">Cerrar</button></div>
-  <p class="sub">Copiá el archivo de rutina (JSON) del proyecto en Claude y pegalo acá.</p>
-  <label class="field"><textarea data-s="text" style="min-height:220px;font-family:ui-monospace,monospace;font-size:13px" placeholder='{"id": "...", "days": [...]}'></textarea></label>
-  <div class="save"><button class="btn primary block" data-a="savePaste">Cargar rutina</button></div>`;
+  return `<div class="row between"><h2 style="margin:0">Pegar respaldo</h2><button class="btn small ghost" data-a="close">Cerrar</button></div>
+  <p class="sub">Pegá un respaldo de Training Engine (el texto que copia "Copiar respaldo").</p>
+  <label class="field"><textarea data-s="text" style="min-height:220px;font-family:ui-monospace,monospace;font-size:13px" placeholder='{"app": "training-engine", ...}'></textarea></label>
+  <div class="save"><button class="btn primary block" data-a="savePaste">Revisar respaldo</button></div>`;
 }
 async function exportBackup() {
   const text = JSON.stringify(E.makeBackup(EVENTS, APP_VERSION));
@@ -381,14 +362,14 @@ const A = {
   tab: el => { UI.tab = el.dataset.v; window.scrollTo(0, 0); render(); },
   update: () => applyUpdate(),
   checkUpdate: () => checkUpdate(true),
-  loadCayo,
   start: async el => {
-    const r = E.routine(ST);
-    await emit('SESSION_START', { id: 'S' + uid(), date: today(), dayId: el.dataset.v || null, routineId: el.dataset.v ? r?.id : null });
+    const dayId = el.dataset.v || null;
+    const plan = dayId ? E.planDay(ST, dayId, today()).items : [];
+    await emit('SESSION_START', { id: 'S' + uid(), date: today(), dayId, plan });
     keepAwake(); window.scrollTo(0, 0);
   },
   endStale: () => { const o = E.openSession(ST); if (o) emit('SESSION_END', { id: o.id, note: 'Cerrada después' }); },
-  resume: async () => { const o = E.openSession(ST); if (o) { await emit('SESSION_END', { id: o.id }); await emit('SESSION_START', { id: 'S' + uid(), date: o.date, dayId: o.dayId, routineId: o.routineId }); } },
+  resume: async () => { const o = E.openSession(ST); if (o) { await emit('SESSION_END', { id: o.id }); await emit('SESSION_START', { id: 'S' + uid(), date: o.date, dayId: o.dayId, plan: o.plan }); } },
   openEx: el => { initDraft(el.dataset.v); openSheet('log'); },
   addEx: el => { if (!el.value) return; const slot = 'x' + uid(); const exId = el.value; el.value = ''; UI.draft = null; const { open } = findItem(slot); if (!open) return; UI.draft = { slot, exId, load: E.suggestion(ST, exId, {}, { excludeSession: open.id }).load ?? 0, reps: 10, rir: 1, warmup: false, drops: [], pain: null }; openSheet('log'); },
   swapEx: el => { readDraftInputs(); initDraft(UI.draft.slot, el.value); renderSheet(); },
@@ -457,19 +438,11 @@ const A = {
     try {
       const j = JSON.parse(txt);
       if (j.app === 'training-engine') { const events = E.parseBackup(txt); return openSheet('confirmImport', { events }); }
-      if (!j.id || !Array.isArray(j.days)) throw new Error('No es una rutina');
-      closeSheet(); await emit('ROUTINE_VERSION', { ...j, effectiveFrom: today() }); toast('Rutina cargada');
+      throw new Error('No es un respaldo de Training Engine');
     } catch (e) { toast(e.message?.startsWith('No ') ? e.message : 'El texto no es JSON válido'); }
   },
   doImport: async () => { const ev = UI.draft?.events; closeSheet(); if (!ev) return; await replaceAll(ev); render(); toast('Respaldo importado'); },
   copyBackup: async () => { try { await navigator.clipboard.writeText(JSON.stringify(E.makeBackup(EVENTS, APP_VERSION))); await emit('BACKUP', { events: EVENTS.length, via: 'portapapeles' }); toast('Respaldo copiado: pegalo en Notas o Archivos'); } catch { toast('No se pudo copiar'); } },
-  importRoutine: async el => {
-    try {
-      const r = JSON.parse(await readFile(el));
-      if (!r.id || !Array.isArray(r.days)) throw new Error('No es un archivo de rutina');
-      await emit('ROUTINE_VERSION', { ...r, effectiveFrom: today() }); toast('Rutina importada');
-    } catch (e) { toast(e.message || 'Archivo inválido'); } finally { el.value = ''; }
-  },
 };
 function armed(el, msg) {
   if (el.dataset.armed) return true;

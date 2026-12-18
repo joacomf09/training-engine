@@ -68,6 +68,7 @@ export const CATALOG = [
   E('press_militar', 'Press militar con barra', OHP, 'kg', 2.5, 'comp'),
   E('press_hombros', 'Press de hombros (Smith/mancuernas/máquina)', OHP, 'kg', 2, 'comp'),
   E('vuelo_lateral', 'Vuelo lateral', { delt_lat: 1 }, 'kg', 1),
+  E('elev_frontal', 'Elevación frontal', { delt_ant: 1 }, 'kg', 1),
   // Brazos
   E('biceps_alternado', 'Bíceps alternado', { biceps: 1, antebrazos: 0.5 }, 'kg', 2),
   E('martillo', 'Bíceps martillo', { biceps: 1, antebrazos: 0.5 }, 'kg', 2),
@@ -99,6 +100,87 @@ export function allExercises(state) {
   return [...CATALOG, ...Object.values(state?.customEx || {})].map(e => exInfo(state, e.id));
 }
 
+// ---------- referencia: las 19 rutinas de Cayo (may 2023 → ago 2026) ----------
+// cayo = en cuántas de las 19 rutinas aparece el ejercicio. Rangos y drops: los de sus versiones más recientes.
+// focus = series fraccionales objetivo por sesión (propuesta de la especificación: reparte más espalda,
+// isquios y cuádriceps, menos brazos y antebrazos que la rutina de agosto 2026; hablarlo con Cayo).
+const I = (ex, sets, lo, hi, cayo, extra = {}) => ({ ex, sets, lo, hi, rir: extra.drop ? 0 : 1, cayo, ...extra });
+export const REFERENCE = {
+  name: 'Referencia Cayo (19 rutinas, 2023–2026)',
+  maxExercises: 8, maxSets: 24,
+  days: [
+    { id: 'd1', name: 'Cuádriceps', focus: { cuadriceps: 8, gluteos: 4, gemelos: 3 },
+      anchors: [I('prensa', 3, 10, 12, 10), I('hip_thrust', 4, 6, 8, 13)],
+      pool: [I('extension', 3, 10, 12, 10, { note: '3 s de pausa arriba' }), I('sentadilla_libre', 3, 8, 10, 11, { note: 'Si molesta la rodilla: hack o Smith' }), I('estocadas', 2, 8, 8, 13, { note: 'Por pierna' }), I('gemelos', 3, 10, 10, 14, { drop: 2 }), I('abduccion', 3, 12, 15, 10), I('hack', 3, 8, 10, 2)] },
+    { id: 'd2', name: 'Espalda · Bíceps', focus: { espalda: 12, biceps: 4, delt_post: 2 },
+      anchors: [I('jalon', 3, 8, 10, 12), I('remo_maquina', 3, 8, 10, 11)],
+      pool: [I('dominadas', 3, null, null, 8, { amrap: true, rir: 0, note: 'Al fallo' }), I('remo_barra', 3, 8, 10, 5), I('remo_mancuerna', 3, 8, 10, 4, { note: 'Por brazo' }), I('biceps_polea', 3, 12, 15, 9), I('martillo', 3, 8, 10, 7), I('facepull', 3, 12, 15, 4)] },
+    { id: 'd3', name: 'Pecho · Tríceps', focus: { pecho: 8, triceps: 4, delt_lat: 3 },
+      anchors: [I('press_banca', 3, 6, 8, 10, { note: '+1 serie de calentamiento' }), I('press_inclinado_manc', 3, 8, 10, 12)],
+      pool: [I('crossover_bajo', 3, 10, 12, 5), I('press_pecho_maquina', 3, 10, 12, 5), I('vuelo_pecho', 3, 12, 15, 5), I('triceps_polea', 3, 10, 10, 12, { drop: 2 }), I('triceps_barra_z', 3, 8, 10, 11), I('vuelo_lateral', 3, 10, 12, 12)] },
+    { id: 'd4', name: 'Isquios', focus: { isquios: 10, gluteos: 4, cuadriceps: 4, gemelos: 3 },
+      anchors: [I('peso_muerto', 3, 6, 8, 12, { note: '+1 serie de calentamiento' }), I('curl_sentado', 3, 8, 10, 11)],
+      pool: [I('rdl', 3, 10, 12, 9), I('curl_tumbado', 3, 10, 12, 8), I('sentadilla_smith', 3, 6, 8, 4, { note: 'Segundo estímulo de cuádriceps' }), I('hip_thrust', 3, 8, 10, 13, { note: '3 s de pausa arriba' }), I('estocadas', 2, 8, 8, 13, { note: 'Por pierna' }), I('gemelos', 3, 15, 20, 14), I('aduccion', 3, 12, 15, 9), I('lumbares', 2, 15, 20, 7)] },
+    { id: 'd5', name: 'Hombros · Pecho', focus: { delt_lat: 6, delt_ant: 3, delt_post: 3, pecho: 4, espalda: 4 },
+      anchors: [I('press_hombros', 3, 8, 10, 14), I('vuelo_lateral', 3, 10, 12, 12)],
+      pool: [I('delt_post', 3, 12, 15, 13), I('remo_mancuerna', 3, 8, 10, 4, { note: 'Segundo estímulo de espalda (propuesta)' }), I('crossover_alto', 3, 10, 12, 5), I('vuelo_pecho', 3, 12, 15, 5), I('facepull', 3, 12, 15, 4), I('press_militar', 3, 8, 10, 9)] },
+    { id: 'd6', name: 'Brazos', focus: { biceps: 6, triceps: 6, antebrazos: 3 },
+      anchors: [I('biceps_barra', 3, 8, 10, 7), I('triceps_barra_z', 3, 8, 10, 11)],
+      pool: [I('biceps_polea', 3, 12, 15, 9, { drop: 2 }), I('triceps_polea', 3, 10, 12, 12, { drop: 2 }), I('biceps_alternado', 3, 8, 10, 7), I('patada_polea', 3, 12, 12, 7), I('biceps_scott', 3, 10, 12, 6), I('dips', 3, 8, 10, 4), I('antebrazo_supino', 3, 12, 15, 10)] },
+  ],
+};
+export const refDay = id => REFERENCE.days.find(d => d.id === id) || null;
+
+// Próximo día de la rotación: el que sigue al último que hiciste.
+export function nextRefDay(state) {
+  const last = Object.values(state.sessions).filter(s => s.dayId && refDay(s.dayId)).sort((a, b) => cmp(b.start, a.start))[0];
+  if (!last) return REFERENCE.days[0].id;
+  const i = REFERENCE.days.findIndex(d => d.id === last.dayId);
+  return REFERENCE.days[(i + 1) % REFERENCE.days.length].id;
+}
+
+// Plan del día. Orden: ejercicios fijos → los que hiciste la última vez este día → el resto del repertorio de Cayo
+// (por frecuencia de uso). Se agrega un ejercicio solo si a sus músculos principales les faltan ≥ 2 series hoy.
+export function planDay(state, dayId, date) {
+  const day = refDay(dayId); if (!day) return null;
+  const ws = weekStart(date);
+  const before = { ...state, sets: state.sets.filter(s => s.date < date) };
+  const done = weekSets(before, ws).frac;
+  const S = state.settings;
+  const target = {};
+  for (const [m, t] of Object.entries(day.focus)) target[m] = Math.max(0, Math.min(t, S.rangeHigh - (done[m] || 0)));
+  const planned = {};
+  const add = (it, sets) => { for (const [m, w] of Object.entries(exInfo(state, it.ex).muscles)) planned[m] = (planned[m] || 0) + sets * (w >= 1 ? 1 : S.indirect); };
+  const need = m => (target[m] ?? 0) - (planned[m] || 0);
+  const items = [];
+  let total = 0;
+  for (const a of day.anchors) {
+    const sets = Math.max(2, Math.min(a.sets, Math.ceil(Math.max(...Object.entries(exInfo(state, a.ex).muscles).filter(([, w]) => w >= 1).map(([m]) => need(m)), 0)) || a.sets));
+    items.push({ ...a, sets, anchor: true }); add(a, sets); total += sets;
+  }
+  const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
+  const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
+  const pool = [...day.pool].sort((a, b) => {
+    const pa = prevIds.indexOf(a.ex), pb = prevIds.indexOf(b.ex);
+    if (pa !== -1 || pb !== -1) return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+    return b.cayo - a.cayo;
+  });
+  for (const it of pool) {
+    if (items.length >= REFERENCE.maxExercises || total >= REFERENCE.maxSets) break;
+    if (items.some(x => x.ex === it.ex)) continue;
+    const prim = Object.entries(exInfo(state, it.ex).muscles).filter(([, w]) => w >= 1).map(([m]) => m);
+    const n = Math.max(0, ...prim.map(need));
+    if (n < 2) continue;
+    const sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
+    items.push({ ...it, sets }); add(it, sets); total += sets;
+  }
+  for (const it of items) {
+    const prim = Object.entries(exInfo(state, it.ex).muscles).filter(([, w]) => w >= 1).map(([m]) => m);
+    it.why = prim.map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana`).join(' · ');
+  }
+  return { day, items, target, done, total };
+}
+
 // ---------- fechas ----------
 export const pad = n => String(n).padStart(2, '0');
 export const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -123,7 +205,7 @@ export function replay(events) {
       case 'EXERCISE': st.customEx[p.id] = p; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
-      case 'SESSION_START': st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, start: ev.ts, end: null, note: '' }; break;
+      case 'SESSION_START': st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, start: ev.ts, end: null, note: '' }; break;
       case 'SESSION_END': if (st.sessions[p.id]) { st.sessions[p.id].end = ev.ts; st.sessions[p.id].note = p.note || ''; } break;
       case 'SET': st.sets.push({ ...p, seq: ev.seq, ts: ev.ts }); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;

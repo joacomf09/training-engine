@@ -157,15 +157,51 @@ ok('respaldo: ida y vuelta, y rechaza otros archivos', () => {
   assert.throws(() => E.parseBackup('{"app":"nutricios","events":[]}'));
 });
 
+ok('referencia: todos los ejercicios existen y cada día tiene 2 fijos', () => {
+  const ids = new Set(E.CATALOG.map(x => x.id));
+  for (const d of E.REFERENCE.days) { assert.equal(d.anchors.length, 2); for (const it of [...d.anchors, ...d.pool]) assert.ok(ids.has(it.ex), d.id + ' → ' + it.ex); }
+});
+
+ok('plan del día: fijos primero, respeta topes y apunta al foco', () => {
+  const st = E.replay([]);
+  for (const d of E.REFERENCE.days) {
+    const p = E.planDay(st, d.id, '2027-01-11');
+    assert.equal(p.items[0].ex, d.anchors[0].ex);
+    assert.ok(p.items.length <= E.REFERENCE.maxExercises && p.total <= E.REFERENCE.maxSets, d.id);
+    const got = {};
+    for (const it of p.items) for (const [m, w] of Object.entries(E.exInfo(st, it.ex).muscles)) got[m] = (got[m] || 0) + it.sets * (w >= 1 ? 1 : 0.5);
+    for (const [m, t] of Object.entries(d.focus)) assert.ok((got[m] || 0) >= t - 2, `${d.id}: ${m} ${got[m] || 0} de ${t}`);
+  }
+});
+
+ok('plan del día: si un músculo ya pasó el tope semanal, no se agregan accesorios para él', () => {
+  seq = 0;
+  const evs = [];
+  for (let i = 0; i < 21; i++) evs.push(set('a', '2027-01-11', 'biceps_polea', 30, 12, 1));
+  const p = E.planDay(E.replay(evs), 'd6', '2027-01-13');
+  const bicepsAcc = p.items.filter(it => !it.anchor && E.exInfo(E.replay([]), it.ex).muscles.biceps >= 1);
+  assert.equal(bicepsAcc.length, 0);
+});
+
+ok('plan del día: repite los accesorios de la última vez', () => {
+  seq = 0;
+  const st = E.replay([]);
+  const p1 = E.planDay(st, 'd2', '2027-01-12');
+  const altered = p1.items.filter(x => !x.anchor).reverse();
+  const st2 = E.replay([ev('SESSION_START', { id: 'q', date: '2027-01-12', dayId: 'd2', plan: [...p1.items.filter(x => x.anchor), ...altered] })]);
+  const p2 = E.planDay(st2, 'd2', '2027-01-19');
+  assert.deepEqual(p2.items.filter(x => !x.anchor).map(x => x.ex), altered.map(x => x.ex).filter(id => p2.items.some(y => y.ex === id)));
+});
+
+ok('rotación: el día siguiente al último hecho', () => {
+  seq = 0;
+  assert.equal(E.nextRefDay(E.replay([])), 'd1');
+  assert.equal(E.nextRefDay(E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-11', dayId: 'd6' })])), 'd1');
+  assert.equal(E.nextRefDay(E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-11', dayId: 'd3' })])), 'd4');
+});
+
 ok('todos los ejercicios del catálogo tienen músculos válidos', () => {
   for (const x of E.CATALOG) for (const m of Object.keys(x.muscles)) assert.ok(E.MUSCLE_LABEL[m], x.id + ' → ' + m);
 });
 
-ok('rutina de ejemplo: todos los ejercicios existen en el catálogo', async () => {});
-import('node:fs').then(fs => {
-  const r = JSON.parse(fs.readFileSync(new URL('./routine-cayo-2026-08.json', import.meta.url)));
-  const ids = new Set(E.CATALOG.map(x => x.id));
-  for (const d of r.days) for (const it of d.items) assert.ok(ids.has(it.ex), d.name + ' → ' + it.ex);
-  console.log('ok rutina de ejemplo:', r.days.length, 'días,', r.days.reduce((a, d) => a + d.items.length, 0), 'ejercicios');
-  console.log('\nTodas las pruebas OK');
-});
+console.log('\nTodas las pruebas OK');
