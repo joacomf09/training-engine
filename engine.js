@@ -12,11 +12,24 @@ export const MUSCLES = [
 export const MUSCLE_LABEL = Object.fromEntries(MUSCLES);
 
 // Rangos de series fraccionales por semana (D7). Editables desde Ajustes.
+export const DEFAULT_GYM = {
+  id: 'g1', name: 'Mi gimnasio',
+  bar: 20, smithBar: 0,                       // kg de la barra olímpica y de la Smith (0 = anotás solo discos)
+  plates: [25, 20, 15, 10, 5, 2.5, 1.25],     // discos disponibles (se asume que hay pares)
+  dumbbells: '1-10:1, 12-40:2, 42.5-60:2.5',  // mancuernas: rango:paso
+  machineStep: 5, cableStep: 2.5,
+  unavailable: [],                            // ejercicios que este gimnasio no tiene
+};
 export const DEFAULT_SETTINGS = {
   rangeLow: 8, rangeWork: 10, rangeHigh: 20,
   hardRir: 3,           // D1: serie dura = RIR <= 3
   indirect: 0.5,        // D2: método fraccional
   phase: null, phaseFrom: null,
+  gyms: [DEFAULT_GYM], activeGym: 'g1',
+  priorities: [],       // músculos a especializar (+2 series por sesión)
+  sessionMinutes: 75,
+  meso: null,           // { start: 'YYYY-MM-DD', weeks: 5 } → la última semana es descarga
+  restComp: 150, restIso: 90,
 };
 
 // unit: 'kg' | 'lb' (lb por lado) | 'placas' | 'pc' (peso corporal; carga = lastre)
@@ -53,7 +66,7 @@ export const CATALOG = [
   E('remo_maquina', 'Remo en máquina', ROW, 'kg', 2.5, 'comp'),
   E('remo_maquina_1b', 'Remo en máquina a 1 brazo', ROW, 'kg', 2.5, 'comp'),
   E('facepull', 'Face pull', { delt_post: 1 }, 'kg', 2.5),
-  E('delt_post', 'Deltoides posterior (máquina/polea)', { delt_post: 1 }, 'kg', 2.5),
+  E('delt_post', 'Deltoides posterior', { delt_post: 1 }, 'kg', 2.5),
   // Pecho
   E('press_banca', 'Press plano con barra', PUSH, 'kg', 2.5, 'comp'),
   E('press_banca_manc', 'Press plano con mancuernas', PUSH, 'kg', 2, 'comp'),
@@ -62,11 +75,11 @@ export const CATALOG = [
   E('press_pecho_maquina', 'Press de pecho en máquina', PUSH, 'kg', 2.5, 'comp'),
   E('crossover_bajo', 'Crossover desde abajo', { pecho: 1 }, 'kg', 2.5),
   E('crossover_alto', 'Crossover desde arriba', { pecho: 1 }, 'kg', 2.5),
-  E('vuelo_pecho', 'Vuelo de pecho (máquina/mancuernas)', { pecho: 1 }, 'kg', 2.5),
+  E('vuelo_pecho', 'Vuelo de pecho', { pecho: 1 }, 'kg', 2.5),
   E('dips', 'Dips (máquina)', { triceps: 1, pecho: 0.5, delt_ant: 0.5 }, 'kg', 2.5, 'comp'),
   // Hombros
   E('press_militar', 'Press militar con barra', OHP, 'kg', 2.5, 'comp'),
-  E('press_hombros', 'Press de hombros (Smith/mancuernas/máquina)', OHP, 'kg', 2, 'comp'),
+  E('press_hombros', 'Press de hombros', OHP, 'kg', 2, 'comp'),
   E('vuelo_lateral', 'Vuelo lateral', { delt_lat: 1 }, 'kg', 1),
   E('elev_frontal', 'Elevación frontal', { delt_ant: 1 }, 'kg', 1),
   // Brazos
@@ -90,6 +103,19 @@ export const CATALOG = [
   E('rotadores', 'Rotadores de hombro', {}, 'kg', 0.5),
   E('iso_hombros', 'Isométrico de hombros', {}, 'pc', 0),
 ];
+// Tipo de equipo: define qué cargas existen. barra = barra olímpica + discos; smith = barra Smith + discos;
+// disco = máquina cargada con discos (sin barra); mancuerna = por mancuerna; maquina / polea = paso de la pila; pc = lastre.
+const EQUIP = {
+  barra: 'sentadilla_libre press_banca press_inclinado_barra peso_muerto peso_muerto_sumo rdl remo_barra press_militar hip_thrust biceps_barra',
+  smith: 'sentadilla_smith',
+  disco: 'hack prensa prensa_1p',
+  mancuerna: 'estocadas remo_mancuerna press_banca_manc press_inclinado_manc press_hombros vuelo_lateral elev_frontal biceps_alternado martillo triceps_manc antebrazo_supino antebrazo_prono rotadores',
+  polea: 'facepull crossover_bajo crossover_alto biceps_polea biceps_polea_1b triceps_polea triceps_cuerda triceps_polea_1b patada_polea delt_post',
+  pc: 'dominadas core iso_hombros',
+};
+const EQUIP_OF = {};
+for (const [k, v] of Object.entries(EQUIP)) for (const id of v.split(' ')) EQUIP_OF[id] = k;
+for (const e of CATALOG) e.equip = EQUIP_OF[e.id] || 'maquina';
 const CATALOG_BY_ID = Object.fromEntries(CATALOG.map(e => [e.id, e]));
 
 export function exInfo(state, exId) {
@@ -112,10 +138,10 @@ export const REFERENCE = {
     { id: 'd1', name: 'Cuádriceps', focus: { cuadriceps: 8, gluteos: 4, gemelos: 3 },
       anchors: [I('prensa', 3, 10, 12, 10), I('hip_thrust', 4, 6, 8, 13)],
       pool: [I('extension', 3, 10, 12, 10, { note: '3 s de pausa arriba' }), I('sentadilla_libre', 3, 8, 10, 11, { note: 'Si molesta la rodilla: hack o Smith' }), I('estocadas', 2, 8, 8, 13, { note: 'Por pierna' }), I('gemelos', 3, 10, 10, 14, { drop: 2 }), I('abduccion', 3, 12, 15, 10), I('hack', 3, 8, 10, 2)] },
-    { id: 'd2', name: 'Espalda · Bíceps', focus: { espalda: 12, biceps: 4, delt_post: 2 },
+    { id: 'd2', name: 'Espalda · Bíceps', focus: { espalda: 12, biceps: 6, delt_post: 2 },
       anchors: [I('jalon', 3, 8, 10, 12), I('remo_maquina', 3, 8, 10, 11)],
       pool: [I('dominadas', 3, null, null, 8, { amrap: true, rir: 0, note: 'Al fallo' }), I('remo_barra', 3, 8, 10, 5), I('remo_mancuerna', 3, 8, 10, 4, { note: 'Por brazo' }), I('biceps_polea', 3, 12, 15, 9), I('martillo', 3, 8, 10, 7), I('facepull', 3, 12, 15, 4)] },
-    { id: 'd3', name: 'Pecho · Tríceps', focus: { pecho: 8, triceps: 4, delt_lat: 3 },
+    { id: 'd3', name: 'Pecho · Tríceps', focus: { pecho: 10, triceps: 6, delt_lat: 3 },
       anchors: [I('press_banca', 3, 6, 8, 10, { note: '+1 serie de calentamiento' }), I('press_inclinado_manc', 3, 8, 10, 12)],
       pool: [I('crossover_bajo', 3, 10, 12, 5), I('press_pecho_maquina', 3, 10, 12, 5), I('vuelo_pecho', 3, 12, 15, 5), I('triceps_polea', 3, 10, 10, 12, { drop: 2 }), I('triceps_barra_z', 3, 8, 10, 11), I('vuelo_lateral', 3, 10, 12, 12)] },
     { id: 'd4', name: 'Isquios', focus: { isquios: 10, gluteos: 4, cuadriceps: 4, gemelos: 3 },
@@ -139,24 +165,213 @@ export function nextRefDay(state) {
   return REFERENCE.days[(i + 1) % REFERENCE.days.length].id;
 }
 
-// Plan del día. Orden: ejercicios fijos → los que hiciste la última vez este día → el resto del repertorio de Cayo
-// (por frecuencia de uso). Se agrega un ejercicio solo si a sus músculos principales les faltan ≥ 2 series hoy.
+// ---------- gimnasio y cargas posibles (Alpha Progression / Strong) ----------
+export function activeGym(state) {
+  const S = state.settings;
+  return S.gyms.find(g => g.id === S.activeGym) || S.gyms[0] || DEFAULT_GYM;
+}
+export function parseDumbbells(txt) {
+  const out = new Set();
+  for (const part of String(txt || '').split(',')) {
+    const m = part.trim().match(/^([\d.]+)\s*-\s*([\d.]+)\s*:\s*([\d.]+)$/);
+    if (m) { const [a, b, st] = [+m[1], +m[2], +m[3]]; if (st > 0) for (let x = a; x <= b + 1e-9; x += st) out.add(Math.round(x * 100) / 100); }
+    else if (+part > 0) out.add(+part);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+// Lista de cargas posibles para un ejercicio en el gimnasio activo (en kg). null = sin restricción (otra unidad).
+export function loadOptions(state, exId) {
+  const ex = exInfo(state, exId), g = activeGym(state);
+  if (ex.unit !== 'kg' && ex.unit !== 'pc') return null;
+  const minPlate = Math.min(...(g.plates || [1.25]));
+  const range = (from, step, to) => { const o = []; for (let x = from; x <= to + 1e-9; x += step) o.push(Math.round(x * 100) / 100); return o; };
+  switch (ex.equip) {
+    case 'barra': return range(g.bar, 2 * minPlate, 400);
+    case 'smith': return range(g.smithBar, 2 * minPlate, 400);
+    case 'disco': return range(0, 2 * minPlate, 500);
+    case 'mancuerna': return parseDumbbells(g.dumbbells);
+    case 'polea': return range(0, g.cableStep || 2.5, 200);
+    case 'pc': return range(0, 2.5, 80);
+    default: return range(0, g.machineStep || 5, 300);
+  }
+}
+export function nextLoadUp(state, exId, load) {
+  const opts = loadOptions(state, exId);
+  const ex = exInfo(state, exId);
+  if (!opts) return roundTo(load + (ex.inc || 1), ex.inc || 1);
+  return opts.find(x => x > load + 1e-9) ?? load;
+}
+export function nearestLoad(state, exId, x, below) {
+  const opts = loadOptions(state, exId);
+  const ex = exInfo(state, exId);
+  if (!opts) return roundTo(x, ex.inc || 1);
+  const cand = below != null ? opts.filter(o => o < below - 1e-9) : opts;
+  if (!cand.length) return opts[0] ?? x;
+  return cand.reduce((b, o) => (Math.abs(o - x) < Math.abs(b - x) ? o : b), cand[0]);
+}
+export function stepLoad(state, exId, load, dir) {
+  const opts = loadOptions(state, exId);
+  if (!opts) { const inc = exInfo(state, exId).inc || 1; return Math.max(0, roundTo((load || 0) + dir * inc, inc)); }
+  if (dir > 0) return opts.find(x => x > (load || 0) + 1e-9) ?? opts.at(-1);
+  return [...opts].reverse().find(x => x < (load || 0) - 1e-9) ?? opts[0];
+}
+// Discos por lado (Strong). Greedy con los discos del gimnasio.
+export function platesPerSide(state, exId, load) {
+  const ex = exInfo(state, exId), g = activeGym(state);
+  if (!['barra', 'smith', 'disco'].includes(ex.equip) || ex.unit !== 'kg') return null;
+  const bar = ex.equip === 'barra' ? g.bar : ex.equip === 'smith' ? g.smithBar : 0;
+  let side = (load - bar) / 2; if (side < 0) return null;
+  const out = [];
+  for (const p of [...g.plates].sort((a, b) => b - a)) while (side >= p - 1e-9) { out.push(p); side -= p; }
+  return { bar, plates: out, rest: Math.round(side * 100) / 100 };
+}
+// Series de aproximación (Strong). Compuestos: 40/60/80 %; aislamiento: 60 %.
+export function warmupSets(state, exId, work) {
+  if (!(work > 0)) return [];
+  const ex = exInfo(state, exId), g = activeGym(state);
+  const plan = ex.kind === 'comp' ? [[0.4, 8], [0.6, 5], [0.8, 3]] : [[0.6, 10]];
+  const out = [];
+  if (ex.equip === 'barra' && work > g.bar * 1.6) out.push({ load: g.bar, reps: 10 });
+  for (const [pct, reps] of plan) {
+    const l = nearestLoad(state, exId, work * pct);
+    if (l > 0 && l < work && !out.some(o => o.load === l)) out.push({ load: l, reps });
+  }
+  return out;
+}
+
+// ---------- récords (Hevy / Alpha Progression) ----------
+export function prsForSet(state, set) {
+  if (set.warmup || !(set.reps > 0)) return [];
+  const prev = state.sets.filter(s => s.exId === set.exId && !s.warmup && s.seq < set.seq && s.id !== set.id);
+  if (!prev.length) return [];
+  const out = [];
+  const load = +set.load || 0;
+  if (load > 0 && load > Math.max(...prev.map(s => +s.load || 0))) out.push({ type: 'peso', value: load });
+  const e = e1rm(load, set.reps, set.rir);
+  const prevE = Math.max(0, ...prev.map(s => e1rm(s.load, s.reps, s.rir)?.value || 0));
+  if (e && e.value > prevE) out.push({ type: 'e1RM', value: e.value });
+  const sameOrMore = prev.filter(s => (+s.load || 0) >= load);
+  if (sameOrMore.length && set.reps > Math.max(...sameOrMore.map(s => +s.reps))) out.push({ type: 'reps', value: set.reps });
+  if (load > 0 && load * set.reps > Math.max(...prev.map(s => (+s.load || 0) * s.reps))) out.push({ type: 'volumen', value: load * set.reps });
+  return out;
+}
+export function prHistory(state, exId) {
+  const sets = state.sets.filter(s => s.exId === exId && !s.warmup).sort((a, b) => a.seq - b.seq);
+  const out = [];
+  for (const s of sets) { const p = prsForSet(state, s); if (p.length) out.push({ date: s.date, set: s, prs: p }); }
+  return out;
+}
+
+// ---------- bloques y descarga (RP / Alpha Progression) ----------
+export function mesoInfo(state, date) {
+  const m = state.settings.meso;
+  if (!m?.start || !(m.weeks >= 2)) return { active: false, week: null, weeks: null, deload: false, mult: 1, rirAdj: 0, cycleStart: null };
+  const days = Math.floor((parseYmd(weekStart(date)) - parseYmd(weekStart(m.start))) / 864e5);
+  if (days < 0) return { active: false, week: null, weeks: m.weeks, deload: false, mult: 1, rirAdj: 0, cycleStart: null, startsOn: m.start };
+  const wIdx = Math.floor(days / 7);
+  const cycle = Math.floor(wIdx / m.weeks);
+  const week = (wIdx % m.weeks) + 1;
+  const cycleStart = addDays(weekStart(m.start), cycle * m.weeks * 7);
+  const L = m.weeks - 1;
+  if (week === m.weeks) return { active: true, week, weeks: m.weeks, deload: true, mult: 0.5, rirAdj: 3, cycleStart, cycle: cycle + 1 };
+  const mult = L <= 1 ? 1 : Math.round((0.85 + 0.3 * ((week - 1) / (L - 1))) * 100) / 100;
+  return { active: true, week, weeks: m.weeks, deload: false, mult, rirAdj: week === 1 ? 1 : 0, cycleStart, cycle: cycle + 1 };
+}
+
+// ---------- sensaciones por músculo (RP) ----------
+export const FEEDBACK_Q = {
+  soreness: ['No tuve agujetas', 'Se fueron hace rato', 'Se fueron justo a tiempo', 'Todavía me duele'],
+  pump: ['Poco bombeo', 'Bombeo medio', 'Mucho bombeo'],
+  workload: ['Fácil', 'Justo', 'Duro', 'Demasiado'],
+};
+export function feedbackDelta(f) {
+  if (f.soreness === 3 || f.workload === 3) return -2;
+  if (f.workload === 2 && f.soreness >= 2) return 0;
+  const score = (f.soreness <= 1 ? 1 : 0) + (f.pump === 0 ? 1 : 0) + (f.workload === 0 ? 1 : 0);
+  return score >= 2 ? 2 : score === 1 ? 1 : 0;
+}
+// Ajuste acumulado de series por sesión para un músculo dentro del bloque actual.
+export function volumeAdj(state, muscle, date) {
+  const mi = mesoInfo(state, date);
+  const from = mi.cycleStart || addDays(date, -42);
+  let adj = 0;
+  for (const f of state.feedback) if (f.muscle === muscle && f.date >= from && f.date < date && !state.sessions[f.sessionId]?.deload) adj += feedbackDelta(f);
+  return Math.max(-4, Math.min(6, adj));
+}
+
+// ---------- recuperación por músculo (Fitbod; estimación) ----------
+export function recoveryMap(state, now = new Date()) {
+  const out = {};
+  for (const [m] of MUSCLES) out[m] = 0;
+  for (const s of state.sets) {
+    if (!isHard(s, state.settings)) continue;
+    const t = new Date(s.ts || s.date + 'T19:00:00'); const h = (now - t) / 36e5;
+    if (h < 0 || h > 120) continue;
+    for (const [m, w] of Object.entries(exInfo(state, s.exId).muscles)) if (m in out) out[m] += (w >= 1 ? 1 : state.settings.indirect) * Math.exp(-h / 30);
+  }
+  return Object.fromEntries(Object.entries(out).map(([m, f]) => [m, Math.max(0, Math.round(100 - f * 9))]));
+}
+
+// ---------- índice de fuerza (Fitbod/Alpha) ----------
+// Promedio, entre ejercicios con ≥ 2 sesiones, del mejor e1RM hasta cada semana sobre el primero. 100 = punto de partida.
+export function strengthIndex(state, weeks = 12, today) {
+  const ws0 = weekStart(today);
+  const ids = [...new Set(state.sets.filter(s => !s.warmup).map(s => s.exId))];
+  const per = ids.map(id => exposures(state, id)).filter(x => x.length >= 2 && x[0].score > 0);
+  const out = [];
+  for (let i = weeks - 1; i >= 0; i--) {
+    const we = addDays(ws0, 7 - i * 7);
+    const ratios = per.map(xs => { const upto = xs.filter(x => x.date < we); if (!upto.length) return null; return Math.max(...upto.map(x => x.score)) / xs[0].score; }).filter(r => r != null);
+    out.push({ ws: addDays(we, -7), value: ratios.length ? Math.round((ratios.reduce((a, b) => a + b, 0) / ratios.length) * 1000) / 10 : null, n: ratios.length });
+  }
+  return out;
+}
+export function weekHistory(state, weeks = 8, today) {
+  const ws0 = weekStart(today);
+  const out = [];
+  for (let i = weeks - 1; i >= 0; i--) { const ws = addDays(ws0, -7 * i); out.push({ ws, ...weekSets(state, ws), swim: swimWeek(state, ws) }); }
+  return out;
+}
+
+// Plan del día. Orden: fijos → accesorios de la última vez que hiciste ese día → resto del repertorio de Cayo
+// (por frecuencia). Objetivo por músculo = foco del día × semana del bloque + ajuste por sensaciones + prioridad,
+// recortado por el tope semanal. Tope de tiempo: compuestos ~3,5 min por serie, aislamiento ~2,5.
 export function planDay(state, dayId, date) {
   const day = refDay(dayId); if (!day) return null;
+  const S = state.settings, gym = activeGym(state);
+  const mi = mesoInfo(state, date);
   const ws = weekStart(date);
   const before = { ...state, sets: state.sets.filter(s => s.date < date) };
   const done = weekSets(before, ws).frac;
-  const S = state.settings;
-  const target = {};
-  for (const [m, t] of Object.entries(day.focus)) target[m] = Math.max(0, Math.min(t, S.rangeHigh - (done[m] || 0)));
+  const target = {}, adjs = {};
+  for (const [m, t] of Object.entries(day.focus)) {
+    adjs[m] = mi.deload ? 0 : volumeAdj(state, m, date);
+    const pri = (S.priorities || []).includes(m) ? 2 : 0;
+    const base = Math.round(t * mi.mult) + adjs[m] + (mi.deload ? 0 : pri);
+    target[m] = Math.max(0, Math.min(12, base, S.rangeHigh - (done[m] || 0)));
+  }
+  const unavailable = new Set(gym.unavailable || []);
+  const prim = id => Object.entries(exInfo(state, id).muscles).filter(([, w]) => w >= 1).map(([m]) => m);
   const planned = {};
   const add = (it, sets) => { for (const [m, w] of Object.entries(exInfo(state, it.ex).muscles)) planned[m] = (planned[m] || 0) + sets * (w >= 1 ? 1 : S.indirect); };
   const need = m => (target[m] ?? 0) - (planned[m] || 0);
+  const minutes = (it, sets) => sets * (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5);
+  const budget = S.sessionMinutes || 75;
   const items = [];
-  let total = 0;
-  for (const a of day.anchors) {
-    const sets = Math.max(2, Math.min(a.sets, Math.ceil(Math.max(...Object.entries(exInfo(state, a.ex).muscles).filter(([, w]) => w >= 1).map(([m]) => need(m)), 0)) || a.sets));
-    items.push({ ...a, sets, anchor: true }); add(a, sets); total += sets;
+  let total = 0, time = 0;
+  const push = (it, sets, extra = {}) => {
+    const ex = exInfo(state, it.ex);
+    const rest = ex.rest || (ex.kind === 'comp' ? S.restComp : S.restIso);
+    const fin = { ...it, ...extra, sets, rest, rir: Math.min(4, (it.rir ?? 1) + mi.rirAdj), deload: mi.deload };
+    items.push(fin); add(it, sets); total += sets; time += minutes(it, sets);
+  };
+  for (const a0 of day.anchors) {
+    let a = a0;
+    if (unavailable.has(a.ex)) { const sub = day.pool.find(p => !unavailable.has(p.ex) && prim(p.ex).some(m => prim(a0.ex).includes(m))); if (!sub) continue; a = sub; }
+    const n = Math.max(0, ...prim(a.ex).map(need));
+    let sets = a.sets + (n > a.sets + 2 ? 1 : 0); // los fijos nunca bajan de lo que prescribe Cayo (salvo descarga)
+    if (mi.deload) sets = Math.max(1, Math.ceil(a.sets / 2));
+    push(a, sets, { anchor: true });
   }
   const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
   const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
@@ -167,18 +382,16 @@ export function planDay(state, dayId, date) {
   });
   for (const it of pool) {
     if (items.length >= REFERENCE.maxExercises || total >= REFERENCE.maxSets) break;
-    if (items.some(x => x.ex === it.ex)) continue;
-    const prim = Object.entries(exInfo(state, it.ex).muscles).filter(([, w]) => w >= 1).map(([m]) => m);
-    const n = Math.max(0, ...prim.map(need));
-    if (n < 2) continue;
-    const sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
-    items.push({ ...it, sets }); add(it, sets); total += sets;
+    if (unavailable.has(it.ex) || items.some(x => x.ex === it.ex)) continue;
+    const n = Math.max(0, ...prim(it.ex).map(need));
+    if (n < (mi.deload ? 1 : 2)) continue;
+    let sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
+    if (mi.deload) sets = Math.max(1, Math.min(sets, Math.ceil(it.sets / 2)));
+    if (time + minutes(it, sets) > budget) { sets = Math.floor((budget - time) / (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5)); if (sets < 2) continue; }
+    push(it, sets);
   }
-  for (const it of items) {
-    const prim = Object.entries(exInfo(state, it.ex).muscles).filter(([, w]) => w >= 1).map(([m]) => m);
-    it.why = prim.map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana`).join(' · ');
-  }
-  return { day, items, target, done, total };
+  for (const it of items) it.why = prim(it.ex).map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana${adjs[m] ? ` · ajuste ${adjs[m] > 0 ? '+' : ''}${adjs[m]} por sensaciones` : ''}`).join(' · ');
+  return { day, items, target, done, total, minutes: Math.round(time), meso: mi, gym };
 }
 
 // ---------- fechas ----------
@@ -192,7 +405,8 @@ export function weekStart(s) { const d = parseYmd(s); const wd = (d.getDay() + 6
 export function replay(events) {
   const st = {
     settings: { ...DEFAULT_SETTINGS }, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
-    sessions: {}, sets: [], swims: [], bodies: [], weights: [], lastBackup: null, eventCount: events.length,
+    sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
+    lastBackup: null, eventCount: events.length,
   };
   const deleted = new Set();
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
@@ -205,7 +419,11 @@ export function replay(events) {
       case 'EXERCISE': st.customEx[p.id] = p; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
-      case 'SESSION_START': st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, start: ev.ts, end: null, note: '' }; break;
+      case 'SESSION_START': st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, supersets: [], start: ev.ts, end: null, note: '' }; break;
+      case 'SUPERSET': { const se = st.sessions[p.sessionId]; if (se) { se.supersets = se.supersets.filter(x => x.a !== p.a && x.b !== p.b && x.a !== p.b && x.b !== p.a); if (!p.off) se.supersets.push({ a: p.a, b: p.b }); } break; }
+      case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
+      case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
+      case 'PHOTO': st.photos.push({ ...p, ts: ev.ts }); break;
       case 'SESSION_END': if (st.sessions[p.id]) { st.sessions[p.id].end = ev.ts; st.sessions[p.id].note = p.note || ''; } break;
       case 'SET': st.sets.push({ ...p, seq: ev.seq, ts: ev.ts }); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;
@@ -220,6 +438,12 @@ export function replay(events) {
   st.swims = st.swims.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
   st.bodies = st.bodies.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
   st.weights = st.weights.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
+  st.measures = st.measures.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
+  st.photos = st.photos.filter(x => !deleted.has(x.id)).sort((a, b) => cmp(a.date, b.date));
+  st.feedback = st.feedback.filter(x => !deleted.has(x.id) && !deleted.has(x.sessionId));
+  // migración suave: gimnasios sin campos nuevos
+  st.settings.gyms = (st.settings.gyms?.length ? st.settings.gyms : [DEFAULT_GYM]).map(g => ({ ...DEFAULT_GYM, ...g }));
+  if (!st.settings.gyms.some(g => g.id === st.settings.activeGym)) st.settings.activeGym = st.settings.gyms[0].id;
   return st;
 }
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -291,7 +515,7 @@ export function e1rm(load, reps, rir = 0) {
 export function exposures(state, exId) {
   const by = new Map();
   for (const s of state.sets) {
-    if (s.exId !== exId || s.warmup) continue;
+    if (s.exId !== exId || s.warmup || state.sessions[s.sessionId]?.deload) continue;
     if (!by.has(s.sessionId)) by.set(s.sessionId, []);
     by.get(s.sessionId).push(s);
   }
@@ -336,7 +560,7 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   const allAtTop = last.sets.length >= needed && last.sets.every(s => (+s.load || 0) === top && +s.reps >= item.hi);
   const minRir = Math.min(...last.sets.map(s => (s.rir == null ? target : +s.rir)));
   if (allAtTop && minRir >= target) {
-    const next = roundTo(top + ex.inc, ex.inc || 0.5);
+    const next = nextLoadUp(state, exId, top);
     return { load: next, reps: item.lo, rir: target, kind: 'subir', why: `Llegaste a ${item.hi} en todas las series con ${fmt(top)}: subí a ${fmt(next)} y empezá en ${item.lo}.` };
   }
   if (allAtTop) {
@@ -347,7 +571,7 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   if (prev) {
     const a = below(last), b = below(prev);
     if (a.under && b.under && a.t === b.t && top > 0) {
-      const next = roundTo(top * 0.92, ex.inc || 0.5);
+      const next = nearestLoad(state, exId, top * 0.92, top);
       return { load: next, reps: item.lo, rir: target, kind: 'bajar', why: `Dos sesiones por debajo de ${item.lo} reps con ${fmt(top)}: bajá a ${fmt(next)} (~8 %).` };
     }
   }

@@ -204,4 +204,124 @@ ok('todos los ejercicios del catálogo tienen músculos válidos', () => {
   for (const x of E.CATALOG) for (const m of Object.keys(x.muscles)) assert.ok(E.MUSCLE_LABEL[m], x.id + ' → ' + m);
 });
 
+ok('cargas posibles: mancuernas, barra, polea y otra unidad', () => {
+  const st = E.replay([]);
+  assert.equal(E.nextLoadUp(st, 'press_inclinado_manc', 22), 24);
+  assert.equal(E.nextLoadUp(st, 'press_inclinado_manc', 40), 42.5);
+  assert.equal(E.nextLoadUp(st, 'press_banca', 80), 82.5);
+  assert.equal(E.stepLoad(st, 'triceps_polea', 30, -1), 27.5);
+  assert.equal(E.nearestLoad(st, 'press_banca', 82.8, 90), 82.5);
+  seq = 0;
+  const st2 = E.replay([ev('EX_PREF', { exId: 'prensa', unit: 'placas', inc: 1 })]);
+  assert.equal(E.loadOptions(st2, 'prensa'), null);
+  assert.equal(E.nextLoadUp(st2, 'prensa', 6), 7);
+  E.parseDumbbells('1-3:1, 5').forEach(x => assert.ok([1, 2, 3, 5].includes(x)));
+});
+
+ok('gimnasio propio cambia las cargas', () => {
+  seq = 0;
+  const g = { ...E.DEFAULT_GYM, id: 'g2', name: 'Hotel', dumbbells: '5-30:5', plates: [20, 10, 5] };
+  const st = E.replay([ev('SETTINGS', { gyms: [E.DEFAULT_GYM, g], activeGym: 'g2' })]);
+  assert.equal(E.activeGym(st).name, 'Hotel');
+  assert.equal(E.nextLoadUp(st, 'press_inclinado_manc', 22), 25);
+  assert.equal(E.nextLoadUp(st, 'press_banca', 80), 90);
+});
+
+ok('discos por lado y calentamiento', () => {
+  const st = E.replay([]);
+  const p = E.platesPerSide(st, 'press_banca', 100);
+  assert.equal(p.bar, 20); assert.equal(p.plates.reduce((a, b) => a + b, 0), 40); assert.equal(p.rest, 0);
+  assert.equal(E.platesPerSide(st, 'biceps_polea', 30), null);
+  const w = E.warmupSets(st, 'press_banca', 100);
+  assert.deepEqual(w.map(x => x.load), [20, 40, 60, 80]);
+  assert.ok(w.every(x => x.load < 100));
+  assert.equal(E.warmupSets(st, 'vuelo_lateral', 12).length, 1);
+});
+
+ok('récords: peso, e1RM, reps y volumen; la primera vez no es récord', () => {
+  seq = 0;
+  const st = E.replay([set('a', '2027-01-05', 'press_banca', 80, 8, 1), set('b', '2027-01-12', 'press_banca', 80, 9, 1), set('b', '2027-01-12', 'press_banca', 85, 5, 1)]);
+  const [s1, s2, s3] = st.sets;
+  assert.deepEqual(E.prsForSet(st, s1), []);
+  assert.deepEqual(E.prsForSet(st, s2).map(x => x.type).sort(), ['e1RM', 'reps', 'volumen']);
+  assert.ok(E.prsForSet(st, s3).some(x => x.type === 'peso'));
+  assert.equal(E.prHistory(st, 'press_banca').length, 2);
+});
+
+ok('bloque: semanas, volumen creciente y descarga', () => {
+  seq = 0;
+  const st = E.replay([ev('SETTINGS', { meso: { start: '2027-01-11', weeks: 5 } })]);
+  const w1 = E.mesoInfo(st, '2027-01-12'), w4 = E.mesoInfo(st, '2027-02-03'), w5 = E.mesoInfo(st, '2027-02-10'), w6 = E.mesoInfo(st, '2027-02-15');
+  assert.equal(w1.week, 1); assert.equal(w1.mult, 0.85); assert.equal(w1.rirAdj, 1);
+  assert.equal(w4.week, 4); assert.equal(w4.mult, 1.15);
+  assert.equal(w5.deload, true);
+  assert.equal(w6.week, 1); assert.equal(w6.cycle, 2);
+  assert.equal(E.mesoInfo(E.replay([]), '2027-01-12').active, false);
+  const p1 = E.planDay(st, 'd2', '2027-01-12'), p5 = E.planDay(st, 'd2', '2027-02-10');
+  assert.ok(p5.total < p1.total);
+  assert.ok(p5.items.every(i => i.deload && i.rir >= 3));
+});
+
+ok('descarga: sus series no cuentan para progresión', () => {
+  seq = 0;
+  const st = E.replay([
+    ev('SESSION_START', { id: 'a', date: '2027-01-05' }), set('a', '2027-01-05', 'jalon', 60, 10, 1),
+    ev('SESSION_START', { id: 'b', date: '2027-01-12', deload: true }), set('b', '2027-01-12', 'jalon', 40, 6, 4),
+  ]);
+  assert.equal(E.exposures(st, 'jalon').length, 1);
+});
+
+ok('sensaciones: ajustan series de la próxima sesión del músculo', () => {
+  assert.equal(E.feedbackDelta({ soreness: 0, pump: 0, workload: 0 }), 2);
+  assert.equal(E.feedbackDelta({ soreness: 2, pump: 1, workload: 1 }), 0);
+  assert.equal(E.feedbackDelta({ soreness: 3, pump: 2, workload: 1 }), -2);
+  seq = 0;
+  const base = E.planDay(E.replay([]), 'd5', '2027-01-19');
+  const st = E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-12', dayId: 'd2' }), ev('FEEDBACK', { id: 'f1', sessionId: 'a', date: '2027-01-12', muscle: 'espalda', soreness: 0, pump: 0, workload: 0 })]);
+  assert.equal(E.volumeAdj(st, 'espalda', '2027-01-19'), 2);
+  assert.ok(E.planDay(st, 'd5', '2027-01-19').target.espalda > base.target.espalda);
+  assert.equal(E.planDay(st, 'd2', '2027-01-19').target.espalda, 12); // tope por sesión
+  const st2 = E.replay([ev('FEEDBACK', { id: 'f', sessionId: 'x', date: '2027-01-12', muscle: 'espalda', soreness: 3, pump: 1, workload: 3 })]);
+  assert.ok(E.planDay(st2, 'd2', '2027-01-19').target.espalda < 12);
+});
+
+ok('prioridad, tiempo y equipo no disponible', () => {
+  seq = 0;
+  const base = E.planDay(E.replay([]), 'd6', '2027-01-11');
+  const pri = E.planDay(E.replay([ev('SETTINGS', { priorities: ['triceps'] })]), 'd6', '2027-01-11');
+  assert.ok(pri.target.triceps === base.target.triceps + 2);
+  const short = E.planDay(E.replay([ev('SETTINGS', { sessionMinutes: 30 })]), 'd4', '2027-01-11');
+  assert.ok(short.minutes <= 30 + 21, short.minutes); // los fijos siempre entran
+  assert.ok(short.items.length < E.planDay(E.replay([]), 'd4', '2027-01-11').items.length);
+  const g = { ...E.DEFAULT_GYM, unavailable: ['jalon'] };
+  const noJ = E.planDay(E.replay([ev('SETTINGS', { gyms: [g] })]), 'd2', '2027-01-11');
+  assert.ok(!noJ.items.some(i => i.ex === 'jalon'));
+  assert.equal(noJ.items.filter(i => i.anchor).length, 2);
+});
+
+ok('recuperación baja después de entrenar y sube con el tiempo', () => {
+  seq = 0;
+  const evs = []; for (let i = 0; i < 6; i++) evs.push({ ...set('a', '2027-01-12', 'jalon', 60, 10, 1), ts: '2027-01-12T19:00:00Z' });
+  const st = E.replay(evs);
+  const r1 = E.recoveryMap(st, new Date('2027-01-12T20:00:00Z')).espalda, r2 = E.recoveryMap(st, new Date('2027-01-14T20:00:00Z')).espalda;
+  assert.ok(r1 < 60 && r2 > r1, r1 + ' ' + r2);
+  assert.equal(E.recoveryMap(st, new Date('2027-01-12T20:00:00Z')).cuadriceps, 100);
+});
+
+ok('índice de fuerza: 100 al inicio y sube con el e1RM', () => {
+  seq = 0;
+  const st = E.replay([set('a', '2027-01-05', 'press_banca', 80, 8, 1), set('b', '2027-01-12', 'press_banca', 88, 8, 1)]);
+  const si = E.strengthIndex(st, 3, '2027-01-14');
+  assert.equal(si.at(-1).value, 110); assert.equal(si.at(-2).value, 100);
+  assert.equal(E.weekHistory(st, 3, '2027-01-14').length, 3);
+});
+
+ok('superseries: se vinculan y se desvinculan', () => {
+  seq = 0;
+  const st = E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-12' }), ev('SUPERSET', { sessionId: 'a', a: 'i1', b: 'i2' })]);
+  assert.deepEqual(st.sessions.a.supersets, [{ a: 'i1', b: 'i2' }]);
+  const st2 = E.replay([ev('SESSION_START', { id: 'a', date: '2027-01-12' }), ev('SUPERSET', { sessionId: 'a', a: 'i1', b: 'i2' }), ev('SUPERSET', { sessionId: 'a', a: 'i1', b: 'i2', off: true })]);
+  assert.equal(st2.sessions.a.supersets.length, 0);
+});
+
 console.log('\nTodas las pruebas OK');
