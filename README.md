@@ -1,14 +1,27 @@
-# Training Engine
+# FORZA
 
-Registro de entrenamiento de pesas para el iPhone (PWA, sin servidor). Cuenta series duras por grupo muscular y semana, sugiere la carga de cada ejercicio por doble progresión, marca estancamientos y registra natación e InBody.
+[ Abrir FORZA ](https://joacomf09.github.io/training-engine/) · [Estado](STATUS.md) · [Arquitectura](ARCHITECTURE.md) · [Contribuir](AGENTS.md)
 
-- Los datos viven solo en el teléfono (IndexedDB, log de eventos que no se editan). **Borrar el ícono borra los datos: respaldá desde Ajustes.**
-- No se cargan rutinas: cada sesión se arma con una referencia de las rutinas del entrenador (2 ejercicios fijos por día + accesorios según el volumen semanal que falta).
-- `engine.js` es el motor puro; pruebas con `node engine.test.mjs`.
-- `body.js`: mapa muscular (formas del Atlas, 15 regiones). `charts.js`: gráficos SVG propios. `fonts/`: Chakra Petch e Inter (OFL) para funcionar sin conexión.
-- Cambios y criterios de la 0.5.0: `docs/0.5.0-revision.md`.
+FORZA es una aplicación web instalable para registrar entrenamientos de fuerza. Recomienda dos ejercicios fijos por día y accesorios según el volumen semanal pendiente. Cuenta series duras por músculo, sugiere cargas por doble progresión y muestra estancamientos. También registra natación e InBody.
 
-## Publicar una versión
-1. Subir `APP_VERSION` en `app.js` y `version.json` (iguales), y la caché en `sw.js`.
-2. `node engine.test.mjs` y `cp app.js /tmp/x.mjs && node --check /tmp/x.mjs`.
-3. Commit y push a `main`. GitHub Pages tarda ~10 min; después: Ajustes → Buscar actualización.
+## Antes de cambiar de teléfono
+
+Los datos quedan en el dispositivo. Guardá una copia desde Ajustes antes de borrar la app o los datos del navegador. Conservá el original hasta verificar la restauración. En 0.6.0 parte de las preferencias queda fuera del respaldo. Consultá las [limitaciones conocidas](STATUS.md).
+
+## Desarrollo local
+
+Desde la raíz, ejecutá `python3 -m http.server 8000 --bind 127.0.0.1` y abrí http://127.0.0.1:8000/ con datos ficticios. El sitio funciona sin compilación. Para validar los módulos usá Node 24.
+
+```sh
+node --check app.js &&
+node engine.test.mjs &&
+node body.test.mjs &&
+node mobile.test.mjs &&
+node sw.test.mjs
+```
+
+## Publicación
+
+Prepará una rama por tarea y abrí una pull request con resultados de pruebas. Para versiones de la app, sincronizá versión y caché según [la guía](ARCHITECTURE.md). Esperá revisión independiente. El propietario fusiona en `main`, lo que activa GitHub Pages. Verificá el despliegue y probá Ajustes → Buscar actualización.
+
+[Historial del rediseño 0.5.0](docs/0.5.0-revision.md)
