@@ -179,6 +179,15 @@ function ringSVG(frac) {
 }
 const timerFrac = () => Math.max(0, Math.min(1, left() / Math.max(1, TM.total)));
 const timerText = () => (TM.done ? mmss(0) : mmss(left()));
+// Señal visual breve y no modal: no interrumpe el registro, el sonido ni la vibración.
+function showRestBurst() {
+  const el = $('#rest-burst'); if (!el || document.hidden) return;
+  clearTimeout(showRestBurst.t);
+  el.hidden = true;
+  void el.offsetWidth; // reinicia la animación si se amplió el descanso y volvió a vencer
+  el.hidden = false;
+  showRestBurst.t = setTimeout(() => { el.hidden = true; }, 1500);
+}
 function tick() {
   // cronómetro de sesión
   const o = E.openSession(ST);
@@ -186,7 +195,7 @@ function tick() {
   if (!timerOn()) { document.body.classList.remove('countdown'); $('#float').className = ''; $('#full').className = ''; document.body.classList.remove('floating'); return; }
   const l = left();
   document.body.classList.toggle("countdown", l>0 && l<=5);
-  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado'); persistTimer(); render(); return; }
+  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado. ¡Empieza ya!'); persistTimer(); render(); showRestBurst(); return; }
   if (l < -180) { stopTimer(); render(); return; }
   const c = 2 * Math.PI * 54, frac = timerFrac();
   document.querySelectorAll('.ring .arc').forEach(a => a.setAttribute('stroke-dashoffset', (c * (1 - frac)).toFixed(1)));

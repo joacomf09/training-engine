@@ -45,6 +45,7 @@ const data = { ...M, ...charts, muscleMap, createCloud: () => ({ configured: fal
   window: { addEventListener() {}, scrollTo() {} }, navigator: {}, history: { replaceState() {} }, location: { hash: '', pathname: '/' } };
 
 await new Function(...Object.keys(data), source + `return (async () => {
+  const realTick = tick;
   db = db0; render = renderSheet = tick = () => {}; toast = () => {};
   const L = k => JSON.parse(localStorage.getItem('te.' + k) || 'null');
   const open = () => indexedDBRows();
@@ -194,5 +195,23 @@ await new Function(...Object.keys(data), source + `return (async () => {
   Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
   assert.equal(nextPendingItem(E.openSession(ST),'i0'),undefined,'no propone ejercicios completos');
   console.log('OK: flujo de ejercicio completado, serie extra, último ejercicio y superserie');
+
+  // Aviso de descanso: un único disparo al vencer, nunca al saltar manualmente.
+  const burst = {hidden:true, offsetWidth:1};
+  const query = document.querySelector;
+  document.querySelector = s => s === '#rest-burst' ? burst : query(s);
+  document.body.classList.remove = () => {};
+  UI.screen='log'; UI.slot='i0';
+  startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
+  TM.end=Date.now()-2;
+  realTick(); assert.equal(TM.done,true); assert.equal(burst.hidden,false,'animación al cero');
+  const burstTimer = showRestBurst.t;
+  realTick(); assert.equal(showRestBurst.t,burstTimer,'no se repite por tick');
+  await new Promise(resolve=>setTimeout(resolve,1550));
+  assert.equal(burst.hidden,true,'desaparece a los 1,5 s');
+  realTick(); assert.equal(burst.hidden,true,'no reaparece al permanecer en cero');
+  startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
+  A.tSkip(); realTick(); assert.equal(burst.hidden,true,'saltar no dispara aviso');
+  console.log('OK: aviso visual al vencer descanso, una vez y sin disparar al saltarlo');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));

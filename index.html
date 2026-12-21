@@ -332,6 +332,13 @@ body.logging:has(input:focus) #float{display:none}
 body.floating .toast.on{bottom:calc(225px + env(safe-area-inset-bottom))}
 #app .ranges button{font-size:.8125rem;padding:0 2px}
 @media(max-width:360px){.ranges{display:flex;flex-wrap:wrap}.ranges button{flex:1 0 29%}}
+/* Aviso de fin de descanso: bíceps FORZA en expansión, sin capturar toques. */
+#rest-burst{position:fixed;inset:0;z-index:60;display:grid;place-items:center;overflow:hidden;pointer-events:none}
+.rest-burst-mark{width:min(72vw,340px);aspect-ratio:1;display:grid;align-content:center;justify-items:center;gap:4%;padding:clamp(12px,3vw,24px);background:#000;color:var(--accent);border-radius:24%;outline:2px solid var(--accent);box-shadow:0 12px 48px #0006;text-align:center;will-change:transform,opacity}
+.rest-burst-mark img{display:block;width:78%;height:auto;object-fit:contain}
+.rest-burst-mark strong{font-family:var(--disp);font-weight:700;font-size:clamp(1rem,5vw,1.8rem);line-height:1.08;overflow-wrap:anywhere}
+#rest-burst:not([hidden]) .rest-burst-mark{animation:restBurst 1.5s cubic-bezier(.22,.7,.25,1) both}
+@keyframes restBurst{0%{transform:scale(.18);opacity:0}12%{opacity:1}32%{transform:scale(1);opacity:1}48%{transform:scale(1.13);opacity:1}100%{transform:scale(4.5);opacity:0}}
 </style>
 </head>
 <body>
@@ -342,6 +349,7 @@ body.floating .toast.on{bottom:calc(225px + env(safe-area-inset-bottom))}
 <nav class="tabs" id="tabs" aria-label="Secciones"></nav>
 <div id="sheet"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div id="rest-burst" hidden aria-hidden="true"><div class="rest-burst-mark"><img src="forza-192.png" alt="" width="192" height="192" draggable="false"><strong>¡EMPIEZA YA!</strong></div></div>
 <div class="srlist" id="announce" aria-live="assertive"></div>
 <script type="module" src="app.js"></script>
 </body>
