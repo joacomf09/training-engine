@@ -4,7 +4,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.6.1';
+export const APP_VERSION = '0.6.2';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -561,16 +561,51 @@ function vLog() {
   <div class="dock"><button class="btn primary block" data-a="saveSet" ${UI.saving ? 'disabled' : ''}>${UI.saving ? 'Guardando…' : d.warmup ? 'Guardar aproximación' : `Guardar serie ${nSet}`}</button></div>`;
   return h;
 }
+function barBreakdown(ex, total) {
+  if (ex.equip !== 'barra' || ex.unit !== 'kg') return null;
+  const bar = E.activeGym(ST).bar;
+  const disks = total == null || total < bar ? null : Math.round((total - bar)*100)/100;
+  const side = disks == null ? '' : String(disks/2).replace('.', ',');
+  const label = total == null ? 'Ingresá el total o los kg por lado' : disks == null ?
+    'El total debe incluir la barra de ' + f(bar) + ' kg' :
+    '2 × ' + side + ' kg = ' + f(disks) + ' kg en discos';
+  return { bar, side, label };
+}
+function barPanel(b) {
+  if (!b) return '';
+  return `<div class="card tight" style="margin:8px 0">
+    <div class="row between wrap"><label style="font-weight:700">Por lado
+      <input data-side inputmode="decimal" aria-label="Kilos de discos por lado" value="${b.side}" placeholder="—" style="width:82px;min-height:44px;text-align:center;font-size:18px"> kg</label>
+      <button class="btn small" style="min-height:44px" data-a="editBar" aria-label="Editar barra de ${f(b.bar)} kg">Barra · ${f(b.bar)} kg ✎</button></div>
+    <div class="sub" data-breakdown aria-live="polite" style="text-align:center;margin-top:4px">${b.label}</div></div>`;
+}
+function syncBarPanel(source) {
+  const d = UI.draft, side = $('#app [data-side]'), total = $('#app input[data-f=load]');
+  if (!d || !side || !total) return;
+  if (source === side) {
+    const n = num(side.value);
+    total.value = n == null ? '' : f(2*n + E.activeGym(ST).bar);
+  }
+  const b = barBreakdown(E.exInfo(ST,d.exId), num(total.value));
+  if (!b) return;
+  if (source !== side) side.value = b.side;
+  $('#app [data-breakdown]').textContent = b.label;
+  const hint = $('#app [data-hint=load]');
+  const plates = b.side === '' ? null : E.platesPerSide(ST,d.exId,num(total.value));
+  if (hint) hint.textContent = !plates ? '' : plates.rest ? 'Faltan ' + f(plates.rest) + ' kg por lado' :
+    plates.plates.length ? 'Por lado: ' + plates.plates.map(f).join(' + ') : 'Barra sola';
+}
 function controls(c, focus) {
+  const b = barBreakdown(c.ex, c.d.load);
   const { d, ex } = c;
   const plates = d.load==null ? null : E.platesPerSide(ST, d.exId, d.load);
-  const perSide = ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
+  const perSide = b && b.side === '' ? '' : ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
   const stepL = Math.abs(E.stepLoad(ST, d.exId, d.load || 0, 1) - (d.load || 0));
   return `<div class="ctl">
-    <div class="vcard ${focus === 'load' ? 'focus' : ''}"><label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
+    <div class="vcard ${focus === 'load' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Total con barra</div>' : ''}<label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
       <div class="pm"><button data-hold="step" data-f="load" data-v="-1" aria-label="Bajar carga">−</button><button data-hold="step" data-f="load" data-v="1" aria-label="Subir carga ${f(stepL)} ${UNIT_LONG[ex.unit]}">+</button></div><div class="hint" data-hint="load">${esc(perSide)}</div></div>
-    <div class="vcard ${focus === 'reps' ? 'focus' : ''}"><label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
-      <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>`;
+    <div class="vcard ${focus === 'reps' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Repeticiones</div>' : ''}<label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
+      <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>${barPanel(b)}`;
 }
 function setsTable(c) {
   const { done, d, ex } = c;
@@ -608,6 +643,7 @@ function refreshDraftView() {
   document.querySelectorAll('[data-cur=reps]').forEach(i => { i.textContent = d.reps ?? '–'; });
   const ex = E.exInfo(ST, d.exId), plates = d.load==null ? null : E.platesPerSide(ST, d.exId, d.load);
   document.querySelectorAll('[data-hint=load]').forEach(i => { i.textContent = ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : ''; });
+  syncBarPanel();
   saveDraft();
 }
 function stepDraft(field, dir) {
@@ -739,7 +775,7 @@ function sheetGymEdit() {
   for (const x of E.allExercises(ST)) { const m = Object.entries(x.muscles).find(([, w]) => w >= 1)?.[0] || 'otros'; (byGroup[m] = byGroup[m] || []).push(x); }
   return `${sheetHead(g.isNew ? 'Nuevo gimnasio' : 'Gimnasio')}
   <label class="field"><span class="tiny">Nombre</span><input data-g="name" value="${esc(g.name)}"></label>
-  <div class="grid2"><label class="field"><span class="tiny">Barra olímpica (kg)</span><input data-g="bar" inputmode="decimal" value="${f(g.bar)}"></label><label class="field"><span class="tiny">Barra Smith (kg, 0 = solo discos)</span><input data-g="smithBar" inputmode="decimal" value="${f(g.smithBar)}"></label>
+  <div class="grid2"><label class="field"><span class="tiny">Barra olímpica (kg) · se conserva el total</span><input data-g="bar" inputmode="decimal" value="${f(g.bar)}"></label><label class="field"><span class="tiny">Barra Smith (kg, 0 = solo discos)</span><input data-g="smithBar" inputmode="decimal" value="${f(g.smithBar)}"></label>
   <label class="field"><span class="tiny">Paso de máquinas (kg)</span><input data-g="machineStep" inputmode="decimal" value="${f(g.machineStep)}"></label><label class="field"><span class="tiny">Paso de poleas (kg)</span><input data-g="cableStep" inputmode="decimal" value="${f(g.cableStep)}"></label></div>
   <label class="field"><span class="tiny">Discos (kg, separados por coma)</span><input data-g="plates" value="${esc(g.plates.join(', '))}"></label>
   <label class="field"><span class="tiny">Mancuernas (desde-hasta:paso, separados por coma)</span><input data-g="dumbbells" value="${esc(g.dumbbells)}"></label>
@@ -1205,6 +1241,8 @@ const A = {
       initDraft(d.slot, d.exId); render(); return toast('Cambió el equipo. Revisá los valores antes de guardar.');
     }
     if (invalidSet(d)) return toast(invalidSet(d));
+    const breakdown = barBreakdown(E.exInfo(ST,d.exId),d.load);
+    if (breakdown && d.load < breakdown.bar) return toast(breakdown.label);
     if (d.rir == null && !d.warmup) { UI.needRir = true; render(); return toast('Marcá el RIR real'); }
     const drops = d.drops.filter(x => x.load != null && x.reps > 0);
     const ex = E.exInfo(ST, d.exId);
@@ -1355,11 +1393,13 @@ const A = {
   ajTab: el => { UI.ajustes = el.dataset.v; render(); },
   gymSheet: () => openSheet('gymPick', {}),
   gymActive: async el => { if (E.openSession(ST)?.gymId && E.openSession(ST).gymId !== el.dataset.v) return toast('Terminá la sesión antes de cambiar de gimnasio'); const was = UI.sheet; await setSettings({ activeGym: el.dataset.v }); if (was === 'gymPick') closeSheet(); toast('Gimnasio: ' + E.activeGym(ST).name); },
+  editBar: () => { readDraftInputs(); A.gymEdit({dataset:{v:E.activeGym(ST).id}}); },
   gymEdit: el => { const g = ST.settings.gyms.find(x => x.id === el.dataset.v); openSheet('gymEdit', g ? JSON.parse(JSON.stringify(g)) : { ...JSON.parse(JSON.stringify(E.DEFAULT_GYM)), id: 'g' + uid(), name: 'Otro gimnasio', isNew: true }); },
   gymSave: async () => {
     const g = UI.sdraft; const v = k => $(`#sheet [data-g=${k}]`)?.value;
     const out = { id: g.id, name: (v('name') || '').trim() || 'Gimnasio', bar: num(v('bar')) ?? 20, smithBar: num(v('smithBar')) ?? 0, machineStep: num(v('machineStep')) || 5, cableStep: num(v('cableStep')) || 2.5,
       plates: String(v('plates') || '').split(',').map(num).filter(x => x > 0).sort((a, b) => b - a), dumbbells: v('dumbbells') || '', unavailable: [...document.querySelectorAll('#sheet [data-un]')].filter(x => x.checked).map(x => x.dataset.un) };
+    if (num(v('bar')) == null) return toast('Revisá el peso de la barra');
     if (!out.plates.length) return toast('Faltan los discos');
     const gyms = ST.settings.gyms.filter(x => x.id !== g.id).concat(out);
     closeSheet(); await setSettings({ gyms, ...(g.isNew && !E.openSession(ST) ? { activeGym: g.id } : {}) }); toast('Gimnasio guardado');
@@ -1411,7 +1451,9 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   if(e.target.id==='reveal') { $('#sheet .compare').style.setProperty('--cut',e.target.value+'%'); return; }
   if (e.target.matches('[data-a=pickQ]')) A.pickQ(e.target);
-  else if (e.target.matches('#app input[data-f]')) readDraftInputs();
+  else if (e.target.matches('#app [data-side], #app input[data-f=load]')) {
+    syncBarPanel(e.target); readDraftInputs();
+  } else if (e.target.matches('#app input[data-f]')) readDraftInputs();
 });
 // − / +: un toque cambia un paso; mantener pulsado repite. Teclado (Enter/Espacio) también funciona.
 let holdT = null, holdI = null;
@@ -1428,6 +1470,6 @@ document.addEventListener('keydown', e => {
   if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); readDraftInputs(); stepDraft(b.dataset.f, +b.dataset.v); }
   if (e.key === 'Escape' && UI.sheet) closeSheet();
 });
-document.addEventListener('focusin', e => { if (e.target.matches('#app input[data-f]')) e.target.select?.(); });
+document.addEventListener('focusin', e => { if (e.target.matches('#app input[data-f], #app [data-side]')) e.target.select?.(); });
 
 boot();
