@@ -496,7 +496,7 @@ export function sessionSets(state, sessionId) { return state.sets.filter(s => s.
 // ---------- series duras y conteo semanal ----------
 export function isHard(set, settings = DEFAULT_SETTINGS) {
   if (set.warmup) return false;
-  if (set.rir == null) return true; // sin RIR anotado se cuenta (el registro siempre lo pide)
+  if (set.rir == null) return true; // sin RIR anotado se cuenta como estimación de serie de trabajo
   return set.rir <= settings.hardRir;
 }
 
@@ -637,7 +637,12 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   }
   const needed = Math.max(1, item.sets || 1);
   const allAtTop = last.sets.length >= needed && last.sets.every(s => (+s.load || 0) === top && +s.reps >= item.hi);
-  const minRir = Math.min(...last.sets.map(s => (s.rir == null ? target : +s.rir)));
+  const missingRir = last.sets.some(s => s.rir == null);
+  const minRir = Math.min(...last.sets.map(s => (s.rir == null ? -Infinity : +s.rir)));
+  if (allAtTop && missingRir) {
+    return out({ load: top, reps: item.hi, rir: target, kind: 'consolidar',
+      why: `Llegaste al tope de reps con ${fmt(top)}. Sin RIR completo no puedo confirmar margen para subir: mantené la carga o ajustala según tus sensaciones.` });
+  }
   if (allAtTop && minRir >= target) {
     const next = nextLoadUp(state, exId, top);
     const jump = top > 0 ? (next - top) / top : 0;
@@ -869,7 +874,7 @@ export function parseBackup(text) {
 export function exportForAI(state, today) {
   const r = routine(state);
   const head = `Datos de FORZA al ${today}. Rutina activa: ${r ? r.name : 'ninguna'}. Fase: ${state.settings.phase || 's/d'}.
-Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Conteo fraccional: indirectas = ${state.settings.indirect}.
+Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Si falta RIR, se cuenta como estimación de serie de trabajo. Conteo fraccional: indirectas = ${state.settings.indirect}.
 Analizá progresión por ejercicio, volumen semanal por músculo y estancamientos. Separá lo demostrado de lo supuesto.`;
   const rows = ['fecha,ejercicio,carga,unidad,reps,rir,calentamiento,drops,molestia'];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {

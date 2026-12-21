@@ -602,3 +602,13 @@ ok('0.6.1 respaldo antiguo (0.6.0, sin PREF) sigue siendo válido', () => {
   assert.equal(E.verifyBackup([{seq:1,type:'INIT',ts:'x'},{seq:1,type:'SET',ts:'x'}]).ok, false);
 });
 console.log('Todas las pruebas OK');
+
+ok('RIR opcional: no se presupone margen para aumentar carga', () => {
+  seq=0;
+  const st=E.replay([set('r','2027-01-12','press_banca',80,8,null),set('r','2027-01-12','press_banca',80,8,2),set('r','2027-01-12','press_banca',80,8,2)]);
+  const sug=E.suggestion(st,'press_banca',item);
+  assert.equal(sug.load,80);
+  assert.equal(sug.kind,'consolidar');
+  assert.match(sug.why,/Sin RIR completo/);
+  assert.equal(E.weekSets(st,'2027-01-11').hardTotal,3);
+});

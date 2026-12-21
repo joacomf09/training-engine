@@ -125,5 +125,25 @@ await new Function(...Object.keys(data), source + `return (async () => {
   UI.sdraft = { events: bad, verify: E.verifyBackup(bad) }; await A.doImport();
   assert.equal(indexedDBRows().length, before, '2: importación fallida no cambia el registro');
   assert.equal(localStorage.getItem('te.forza'), mirror, '2: ni el espejo');
+  // RIR opcional: omitirlo guarda la serie y restaura el valor nulo, sin inventar un 0.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  await emit('SESSION_START', { id: 'sin-rir', dayId, date, plan, gymId: 'g1' }, { silent: true });
+  goLog('i0'); Object.assign(UI.draft, { load: 60, reps: 8, rir: null, warmup: false }); saveDraft();
+  let n=ST.sets.length;
+  await A.saveSet();
+  assert.equal(ST.sets.length, n+1, 'RIR no impide guardar');
+  assert.equal(ST.sets.at(-1).rir, null);
+  assert.equal(UI.draft.rir, null);
+  assert.ok(timerOn(), 'inicia descanso normalmente');
+  let saved=E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS,APP_VERSION))));
+  assert.equal(saved.sets.at(-1).rir, null, 'el respaldo conserva RIR desconocido');
+  A.rir({dataset:{v:'0'}}); assert.equal(UI.draft.rir, 0);
+  A.rir({dataset:{v:'0'}}); assert.equal(UI.draft.rir, null, 'repetir toque quita la selección');
+  A.rir({dataset:{v:'0'}}); await A.saveSet();
+  assert.equal(ST.sets.at(-1).rir, 0, 'fallo real se guarda como 0');
+  UI.sdraft = {...ST.sets.at(-1)};
+  A.editRir({dataset:{v:'0'}}); await A.saveEdit();
+  assert.equal(ST.sets.at(-1).rir, null, 'edición permite dejar RIR vacío');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));

@@ -540,9 +540,9 @@ function vLog() {
   h += controls(c, focusField(c));
 
   // RIR objetivo vs real
-  h += `<div class="lbl"><span>RIR real <span class="tiny">(0 = fallo)</span></span><span>Objetivo <b>RIR ${d.warmup ? '—' : it.rir ?? 1}</b></span></div>
-    <div class="seg ${d.rir == null && UI.needRir ? 'need' : ''}" role="group" aria-label="Repeticiones en reserva">${[0, 1, 2, 3, 4].map(r => `<button data-a="rir" data-v="${r}" aria-pressed="${d.rir === r}" aria-label="RIR ${r === 4 ? '4 o más' : r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
-    ${d.rir == null && UI.needRir ? '<p class="err">Marcá el RIR real de esta serie.</p>' : ''}`;
+  h += `<div class="lbl"><span>RIR real <span class="tiny">· opcional (0 = fallo)</span></span><span>Objetivo <b>RIR ${d.warmup ? '—' : it.rir ?? 1}</b></span></div>
+    <div class="seg" role="group" aria-label="Repeticiones en reserva">${[0, 1, 2, 3, 4].map(r => `<button data-a="rir" data-v="${r}" aria-pressed="${d.rir === r}" aria-label="RIR ${r === 4 ? '4 o más' : r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
+`;
   if (done.length) h += `<details class="more" ${prefs().simple?'':'open'}><summary>Series registradas · ${done.length}</summary>${setsTable(c)}</details>`;
   // Más: opciones ocasionales con indicador si están activas
   const active = d.warmup || d.drops.length || d.pain;
@@ -738,7 +738,7 @@ function sheetEditSet() {
   const s = UI.sdraft;
   return `${sheetHead('Corregir serie')}<p class="sub">${esc(E.exInfo(ST, s.exId).name)} · ${fdate(s.date)}. El descanso en curso no se modifica.</p>
     <div class="grid2"><label class="field"><span class="tiny">Carga (${esc(UNIT[s.unit] || 'kg')})</span><input data-s="load" inputmode="decimal" value="${f(s.load)}"></label><label class="field"><span class="tiny">Repeticiones</span><input data-s="reps" inputmode="numeric" value="${s.reps ?? ''}"></label></div>
-    <div class="lbl"><span>RIR real</span></div><div class="seg">${[0, 1, 2, 3, 4].map(r => `<button data-a="editRir" data-v="${r}" aria-pressed="${s.rir === r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
+    <div class="lbl"><span>RIR real · opcional</span></div><div class="seg">${[0, 1, 2, 3, 4].map(r => `<button data-a="editRir" data-v="${r}" aria-pressed="${s.rir === r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
     <div class="chips" style="margin-top:10px"><button class="chip s" data-a="editWarm" aria-pressed="${!!s.warmup}">Es calentamiento</button>${PAIN.map(([k, l]) => `<button class="chip s" data-a="editPain" data-v="${k}" aria-pressed="${s.pain === k}">${l}</button>`).join('')}</div>
     <div class="dock"><button class="btn primary block" data-a="saveEdit">Guardar corrección</button><button class="btn block ghost danger" style="margin-top:6px" data-a="delSet" data-v="${s.id}">Borrar serie</button></div>`;
 }
@@ -865,7 +865,7 @@ function vSemana() {
   else {
     h += `<div class="card">${E.MUSCLES.filter(([m]) => w.frac[m] > 0).sort((a, b) => w.frac[b[0]] - w.frac[a[0]]).map(([m, n]) => vbarRow(n, w.frac[m], S, `data-a="weekMuscle" data-v="${m}"`)).join('')}
       ${E.MUSCLES.some(([m]) => !w.frac[m]) ? `<p class="tiny" style="margin-top:8px">Sin series: ${esc(E.MUSCLES.filter(([m]) => !w.frac[m]).map(x => x[1]).join(', '))}.</p>` : ''}</div>
-    <p class="tiny">Series duras (RIR ≤ ${S.hardRir}, sin aproximación); una indirecta vale ${f(S.indirect)}; un drop set cuenta una vez. Marcas en ${S.rangeWork} y ${S.rangeHigh}: entre ${S.rangeLow} y ${S.rangeWork} es zona límite (gris → ámbar), de ${S.rangeWork} a ${S.rangeHigh} el rango de trabajo (lima), más de ${S.rangeHigh} alto (rojo). Tocá un músculo para ver qué ejercicios sumaron.</p>`;
+    <p class="tiny">Series duras (RIR ≤ ${S.hardRir}, sin aproximación; si falta RIR se estima como serie de trabajo); una indirecta vale ${f(S.indirect)}; un drop set cuenta una vez. Marcas en ${S.rangeWork} y ${S.rangeHigh}: entre ${S.rangeLow} y ${S.rangeWork} es zona límite (gris → ámbar), de ${S.rangeWork} a ${S.rangeHigh} el rango de trabajo (lima), más de ${S.rangeHigh} alto (rojo). Tocá un músculo para ver qué ejercicios sumaron.</p>`;
   }
   const hist = E.weekHistory(ST, 8, ws);
   h += `<h2>Natación</h2><div class="card"><div class="stats"><div class="stat"><b>${sw.count}</b><span>${sw.count === 1 ? 'nado' : 'nados'}</span></div><div class="stat"><b>${sw.minutes}</b><span>minutos</span></div><div class="stat"><b>${sw.meters || '–'}</b><span>metros</span></div></div>
@@ -1222,8 +1222,8 @@ const A = {
   close: () => { readDraftInputs(); UI.screen = 'session'; window.scrollTo(0, 0); render(); },
   closeSheet: () => closeSheet(),
   step: () => {},
-  rir: el => { readDraftInputs(); UI.draft.rir = +el.dataset.v; UI.needRir = false; saveDraft(); render(); },
-  useWarm: el => { readDraftInputs(); Object.assign(UI.draft, { load: +el.dataset.l, reps: +el.dataset.r, warmup: true, rir: 4 }); saveDraft(); render(); },
+  rir: el => { readDraftInputs(); UI.draft.rir = UI.draft.rir === +el.dataset.v ? null : +el.dataset.v; UI.needRir = false; saveDraft(); render(); },
+  useWarm: el => { readDraftInputs(); Object.assign(UI.draft, { load: +el.dataset.l, reps: +el.dataset.r, warmup: true, rir: null }); saveDraft(); render(); },
   toggleWarm: () => { readDraftInputs(); UI.draft.warmup = !UI.draft.warmup; saveDraft(); render(); },
   addDrop: () => { readDraftInputs(); const d = UI.draft; const prev = d.drops.at(-1)?.load ?? d.load; d.drops.push({ load: E.nearestLoad(ST, d.exId, prev * 0.75), reps: null }); saveDraft(); render(); },
   pain: el => { readDraftInputs(); UI.draft.pain = UI.draft.pain === el.dataset.v ? null : el.dataset.v; saveDraft(); render(); },
@@ -1243,13 +1243,12 @@ const A = {
     if (invalidSet(d)) return toast(invalidSet(d));
     const breakdown = barBreakdown(E.exInfo(ST,d.exId),d.load);
     if (breakdown && d.load < breakdown.bar) return toast(breakdown.label);
-    if (d.rir == null && !d.warmup) { UI.needRir = true; render(); return toast('Marcá el RIR real'); }
     const drops = d.drops.filter(x => x.load != null && x.reps > 0);
     const ex = E.exInfo(ST, d.exId);
     const id = d.setId;
     UI.saving = true; render();
     try {
-      await emit('SET', { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : d.rir, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym }, { silent: true });
+      await emit('SET', { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.rir ?? null, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym }, { silent: true });
     } catch (e) { UI.saving = false; render(); return toast('No se guardó (almacenamiento). Tus datos siguen en pantalla: reintentá.', '', { a: 'saveSet', label: 'Reintentar' }); }
     UI.saving = false;
     const saved = ST.sets.find(s => s.id === id);
@@ -1321,7 +1320,7 @@ const A = {
     initDraft(slot, exId); render(); toast('Unidad cambiada: el historial anterior queda aparte');
   },
   editSet: el => { readDraftInputs(); const s = ST.sets.find(x => x.id === el.dataset.v); if (s) openSheet('editSet', JSON.parse(JSON.stringify(s))); },
-  editRir: el => { readSheetFields(); UI.sdraft.rir = +el.dataset.v; renderSheet(); },
+  editRir: el => { readSheetFields(); UI.sdraft.rir = UI.sdraft.rir === +el.dataset.v ? null : +el.dataset.v; renderSheet(); },
   editWarm: () => { readSheetFields(); UI.sdraft.warmup = !UI.sdraft.warmup; renderSheet(); },
   editPain: el => { readSheetFields(); UI.sdraft.pain = UI.sdraft.pain === el.dataset.v ? null : el.dataset.v; renderSheet(); },
   saveEdit: async () => { readSheetFields(); const s = UI.sdraft; if (invalidSet(s)) return toast(invalidSet(s)); const old = ST.sets.find(x => x.id === s.id); closeSheet(); await emit('SET_EDIT', { id: s.id, load: s.load ?? 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, pain: s.pain || null }); syncDrafts(old); toast('Serie corregida: récords recalculados'); },
