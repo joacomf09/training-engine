@@ -34,7 +34,7 @@ await dispatch('install');
 assert.equal(activated,true);
 await dispatch('activate');
 assert.deepEqual(deleted,['training-engine-v5']);
-for (const path of ['app.js','engine.js','body.js','mobile.js','atlas.webp','charts.js','manifest.webmanifest','index.html'])
+for (const path of ['app.js','engine.js','body.js','mobile.js','cloud.js','atlas.webp','charts.js','manifest.webmanifest','index.html'])
   assert.equal(await dispatch('fetch',path),scope+path);
 assert.equal(await dispatch('fetch','?v=0.5.1'),scope+'index.html');
 assert.equal(dispatch('fetch','version.json?t=123'),undefined);

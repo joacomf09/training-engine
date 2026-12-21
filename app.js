@@ -3,8 +3,9 @@ import { numeric, invalidSet, draftKey, totals, monthGrid, comparePeriod } from 
 import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
+import { createCloud } from './cloud.js';
 
-export const APP_VERSION = '0.6.1';
+export const APP_VERSION = '0.7.0';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -96,6 +97,7 @@ async function boot() {
     if (d && d.sessionId === open.id) { if (ST.sets.some(s=>s.id===d.setId) || (d.context && d.context !== E.currentKey(ST,d.exId))) initDraft(d.slot,d.exId);
       else { UI.draft=d; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
   }
+  if (location.hash.includes('access_token=')) { try { CLOUD.handleRedirect(location.hash); toast('Sesión iniciada con Google'); UI.tab = 'ajustes'; UI.ajustes = 'datos'; } catch {} history.replaceState(null, '', location.pathname); }
   render(); checkUpdate();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); keepAwake(); tick(); if (UI.tab === 'hoy' && !UI.screen) render(); } });
   setInterval(tick, 250);
@@ -113,7 +115,7 @@ async function checkUpdate(manual) {
 }
 async function applyUpdate() {
   toast('Descargando…');
-  try { for (const p of ['app.js', 'engine.js', 'charts.js', 'body.js', 'mobile.js', 'atlas.webp', 'index.html', 'sw.js', 'manifest.webmanifest']) await fetch(p, { cache: 'reload' }); location.replace(location.pathname + '?v=' + UI.update); }
+  try { for (const p of ['app.js', 'engine.js', 'charts.js', 'body.js', 'mobile.js', 'cloud.js', 'atlas.webp', 'index.html', 'sw.js', 'manifest.webmanifest']) await fetch(p, { cache: 'reload' }); location.replace(location.pathname + '?v=' + UI.update); }
   catch { toast('No se pudo actualizar'); }
 }
 
@@ -729,6 +731,22 @@ function sheetExport() {
     <button class="btn block" data-a="copyBackup" data-v="nophotos">Copiar respaldo sin fotos (texto)</button>
     <button class="btn block" style="margin-top:8px" data-a="exportCSV">Series en CSV (sin fotos ni medidas)</button>`;
 }
+// ---------- nube (opcional) ----------
+// Copia privada y versionada. Nunca reemplaza nada sola: restaurar pasa por la misma revisión que un archivo.
+const CLOUD = createCloud();
+function cloudCard() {
+  if (!CLOUD.configured) return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Todavía no está activada. FORZA funciona igual sin cuenta y sin internet; tus datos siguen en este teléfono.</p></div>`;
+  const s = CLOUD.session(), c = UI.cloud || {};
+  if (!s) return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Opcional. Guardá copias privadas para recuperar tus datos en otro teléfono. Entrenar no requiere cuenta.</p>
+    <label class="field">Email<input data-c="email" type="email" inputmode="email" autocomplete="email" value="${esc(c.email || '')}"></label>
+    ${c.sent ? `<label class="field">Código de 6 dígitos<input data-c="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><button class="btn primary block" data-a="cloudVerify">Entrar</button>` : `<button class="btn block" data-a="cloudSend">Enviarme un código</button>`}
+    <button class="btn block ghost" style="margin-top:8px" data-a="cloudGoogle">Entrar con Google</button></div>`;
+  const list = c.list ? (c.list.length ? c.list.map(b => `<div class="row between" style="min-height:48px;border-bottom:1px solid var(--line)"><div><div>${new Date(b.created_at).toLocaleString('es-ES')}</div><div class="tiny">${b.sets_count} series · ${b.events_count} eventos${b.photos ? ' · con fotos' : ''}${b.device ? ' · ' + esc(b.device) : ''}</div></div><button class="btn small" data-a="cloudRestore" data-v="${esc(b.id)}">Restaurar…</button></div>`).join('') : '<p class="sub">Todavía no hay copias.</p>') : '';
+  return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Sesión: ${esc(s.email || 'cuenta conectada')}.</p>
+    <div class="row wrap"><button class="btn small primary" data-a="cloudUpload">Subir copia ahora</button><button class="btn small" data-a="cloudList">Ver copias</button><button class="btn small ghost" data-a="cloudOut">Cerrar sesión</button></div>
+    <p class="tiny">Cada copia es una versión nueva; ninguna se sobrescribe. Sin fotos: las fotos quedan solo en el teléfono.</p>${list}</div>`;
+}
+const cloudErr = e => toast(navigator.onLine === false ? 'Sin conexión: tus datos siguen en el teléfono' : (e.message || 'Error de la nube'));
 function sheetConfirmImport() {
   const v = UI.sdraft.verify, cur = E.stateCounts(ST);
   const fewer = v.counts && cur.series > (v.counts.series || 0);
@@ -958,6 +976,7 @@ function vAjustes() {
     h += `<div class="card"><h3>Respaldo</h3><p class="sub">${ST.lastBackup ? 'Último archivo generado: ' + new Date(ST.lastBackup).toLocaleString('es-ES') : 'Nunca respaldado.'} Borrar el ícono de la pantalla de inicio borra todos los datos.</p>
       <div class="row wrap"><button class="btn small" data-a="exportSheet">Exportar…</button><label class="btn small" style="display:inline-flex;align-items:center">Importar<input type="file" accept="application/json,.json" data-a="importBackup" hidden></label><button class="btn small" data-a="pasteSheet">Pegar respaldo</button></div>
       <p class="tiny">Antes de reemplazar, la app reconstruye el respaldo en memoria y te muestra los recuentos.</p></div>
+    ${cloudCard()}
     <div class="card"><h3>Análisis</h3><div class="row wrap"><button class="btn small" data-a="aiSheet">Copiar para IA…</button><button class="btn small" data-a="exportCSV">Series en CSV</button></div></div>
 
     <div class="card"><h3>Versión ${APP_VERSION}</h3><p class="tiny">${ST.eventCount} eventos en este teléfono.</p><button class="btn small" data-a="checkUpdate">Buscar actualización</button></div>`;
@@ -1347,6 +1366,17 @@ const A = {
   pasteSheet: () => openSheet('paste', {}),
   savePaste: () => { const txt = $('#sheet [data-s=text]')?.value || ''; try { const evs = E.parseBackup(txt); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e instanceof SyntaxError ? 'El texto no es JSON válido' : e.message); } },
   importBackup: async el => { try { const evs = E.parseBackup(await readFile(el)); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e.message || 'Archivo inválido'); } finally { el.value = ''; } },
+  cloudSend: async () => { const email = ($('[data-c=email]')?.value || '').trim(); if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Revisá el email'); try { await CLOUD.sendCode(email); UI.cloud = { email, sent: true }; render(); toast('Te mandamos un código'); } catch (e) { cloudErr(e); } },
+  cloudVerify: async () => { const code = ($('[data-c=code]')?.value || '').trim(); try { await CLOUD.verifyCode(UI.cloud.email, code); UI.cloud = {}; render(); toast('Sesión iniciada'); } catch (e) { cloudErr(e); } },
+  cloudGoogle: () => { location.href = CLOUD.googleUrl(location.origin + location.pathname); },
+  cloudOut: async () => { await CLOUD.signOut(); UI.cloud = {}; render(); toast('Sesión cerrada. Tus datos siguen en el teléfono'); },
+  cloudList: async () => { try { UI.cloud = { ...UI.cloud, list: await CLOUD.list() }; render(); } catch (e) { cloudErr(e); } },
+  cloudUpload: async () => {
+    const evs = EVENTS.filter(e => e.type !== 'PHOTO');
+    try { const r = await CLOUD.upload(E.makeBackup(evs, APP_VERSION), { sets: ST.sets.length, photos: false, device: navigator.platform || null }); await emit('BACKUP', { events: evs.length, via: 'nube', photos: false }, { silent: true }); UI.cloud = { ...UI.cloud, list: await CLOUD.list() }; render(); toast('Copia guardada y confirmada en la nube: ' + new Date(r.created_at).toLocaleTimeString('es-ES')); }
+    catch (e) { cloudErr(e); }
+  },
+  cloudRestore: async el => { try { const evs = E.parseBackup(JSON.stringify(await CLOUD.get(el.dataset.v))); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { cloudErr(e); } },
   doImport: async () => {
     const ev = UI.sdraft?.events, expect = UI.sdraft?.verify?.counts; closeSheet(); if (!ev) return;
     try { await replaceAll(ev); } catch { EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq); ST = E.replay(EVENTS); render(); return toast('No se importó nada: tus datos siguen como estaban', 'pr'); }
