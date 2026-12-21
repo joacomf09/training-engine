@@ -1,0 +1,134 @@
+// FORZA · preparar entrenamientos (P-18). Lógica pura, sin DOM: generador personalizado inspirado en SwimOS,
+// divisiones (Full Body, Upper/Lower, Push/Pull/Legs), rutinas guardadas y planes semanales.
+// No reemplaza la recomendación de Cayo (planDay): es un camino alternativo. Las sesiones usan el mismo registro.
+import { REFERENCE, exInfo, allExercises, activeGym, exposures, MUSCLE_LABEL, weekStart, addDays } from './engine.js';
+
+// ---------- divisiones ----------
+// Cada hueco pide un músculo principal y, opcionalmente, un tipo ('comp' multiarticular o 'iso' aislamiento).
+// El orden importa: primero lo que más rinde, al final lo que se puede recortar si falta tiempo.
+const S = (m, kind = null) => ({ m, kind });
+export const SPLITS = {
+  full:  { name: 'Full Body', zones: 'Todo el cuerpo en una sesión: piernas, empuje, tirón, hombros y brazos.', slots: [S('cuadriceps', 'comp'), S('espalda', 'comp'), S('pecho', 'comp'), S('isquios'), S('delt_lat', 'iso'), S('espalda', 'comp'), S('biceps', 'iso'), S('triceps', 'iso')] },
+  upper: { name: 'Upper (torso)', zones: 'Pecho, espalda, hombros y brazos. Piernas descansan.', slots: [S('pecho', 'comp'), S('espalda', 'comp'), S('pecho', 'comp'), S('espalda', 'comp'), S('delt_lat', 'iso'), S('delt_post', 'iso'), S('biceps', 'iso'), S('triceps', 'iso')] },
+  lower: { name: 'Lower (piernas)', zones: 'Cuádriceps, isquios, glúteos y gemelos.', slots: [S('cuadriceps', 'comp'), S('isquios', 'comp'), S('gluteos', 'comp'), S('cuadriceps', 'iso'), S('isquios', 'iso'), S('gemelos'), S('abdominales')] },
+  push:  { name: 'Push (empuje)', zones: 'Pecho, hombros y tríceps: todo lo que empuja.', slots: [S('pecho', 'comp'), S('delt_ant', 'comp'), S('pecho', 'comp'), S('delt_lat', 'iso'), S('pecho', 'iso'), S('triceps', 'iso'), S('triceps', 'iso')] },
+  pull:  { name: 'Pull (tirón)', zones: 'Espalda, deltoides posterior y bíceps: todo lo que tira.', slots: [S('espalda', 'comp'), S('espalda', 'comp'), S('espalda', 'comp'), S('delt_post', 'iso'), S('biceps', 'iso'), S('biceps', 'iso'), S('antebrazos')] },
+  legs:  { name: 'Legs (piernas)', zones: 'Piernas completas y glúteos, con algo de core.', slots: [S('cuadriceps', 'comp'), S('isquios', 'comp'), S('cuadriceps', 'comp'), S('gluteos'), S('isquios', 'iso'), S('gemelos'), S('abdominales')] },
+};
+export const WEEK_SPLITS = {
+  ppl: { name: 'Push / Pull / Legs', cycle: ['push', 'pull', 'legs'], how: 'Rota empuje, tirón y piernas. Con 6 días cada músculo se trabaja 2 veces por semana; con 3, una vez.', suggest: [1, 2, 3, 4, 5, 6] },
+  ul:  { name: 'Upper / Lower', cycle: ['upper', 'lower'], how: 'Alterna torso y piernas. Con 4 días cada músculo se trabaja 2 veces por semana.', suggest: [1, 2, 4, 5] },
+  fb:  { name: 'Full Body', cycle: ['full'], how: 'Todo el cuerpo cada sesión. Con 3 días alternos cada músculo se trabaja 3 veces por semana.', suggest: [1, 3, 5] },
+};
+export const GOALS = {
+  hipertrofia: { name: 'Músculo (hipertrofia)', comp: [8, 10, 2], iso: [10, 12, 1] },
+  fuerza:      { name: 'Fuerza', comp: [4, 6, 2], iso: [8, 10, 2] },
+  resistencia: { name: 'Resistencia / tono', comp: [12, 15, 2], iso: [15, 20, 1] },
+};
+export const EQUIP_LABEL = { barra: 'Barra', smith: 'Smith', disco: 'Máquina con discos', mancuerna: 'Mancuernas', maquina: 'Máquina', polea: 'Polea', pc: 'Peso corporal' };
+
+// Frecuencia y rango de cada ejercicio en las rutinas de Cayo: guía qué elegir primero.
+const CAYO = {}, ANCHOR = new Set(REFERENCE.days.flatMap(d => d.anchors.map(a => a.ex)));
+for (const d of REFERENCE.days) for (const it of [...d.anchors, ...d.pool]) {
+  const c = CAYO[it.ex]; if (!c || (it.cayo || 0) > c.cayo) CAYO[it.ex] = { cayo: it.cayo || 0, lo: it.lo, hi: it.hi };
+}
+
+const primary = (x, m) => (x.muscles?.[m] || 0) >= 1;
+function candidates(state, slot, opts, used) {
+  const gym = activeGym(state); const off = new Set([...(gym.unavailable || []), ...(opts.busy || [])]);
+  const equipOk = x => !opts.equip?.length || opts.equip.includes(x.equip);
+  return allExercises(state)
+    .filter(x => !x.archived && primary(x, slot.m) && !off.has(x.id) && !used.has(x.id) && equipOk(x))
+    .map(x => {
+      let score = (CAYO[x.id]?.cayo || 0) + (ANCHOR.has(x.id) ? 5 : 0) + Math.min(6, exposures(state, x.id).length);
+      if (slot.kind && x.kind === slot.kind) score += 8;
+      if (slot.kind && x.kind !== slot.kind) score -= 4;
+      return { x, score };
+    })
+    .sort((a, b) => b.score - a.score || a.x.name.localeCompare(b.x.name, 'es'))
+    .map(c => c.x);
+}
+function itemFor(state, x, goal, opts, why) {
+  const g = GOALS[goal] || GOALS.hipertrofia; const k = x.kind === 'comp' ? 'comp' : 'iso';
+  const [lo0, hi0, rir] = g[k];
+  const cayo = goal === 'hipertrofia' ? CAYO[x.id] : null;
+  const pri = (opts.priorities || []).some(m => primary(x, m));
+  return { ex: x.id, sets: 3 + (pri ? 1 : 0), lo: cayo?.lo || lo0, hi: cayo?.hi || hi0, rir, rest: x.rest || (k === 'comp' ? state.settings.restComp : state.settings.restIso), why };
+}
+
+// Minutos estimados: aproximación en el primer multiarticular + por serie (trabajo + descanso) + cambio de ejercicio.
+export function estimateMinutes(items, state) {
+  let sec = 0;
+  items.forEach((it, i) => {
+    const x = exInfo(state, it.ex);
+    if (i === 0 || (x.kind === 'comp' && i < 3)) sec += 120;
+    const work = Math.round(((it.lo + it.hi) / 2) * 3.5 + 20);
+    sec += it.sets * work + Math.max(0, it.sets - 1) * (it.rest || 90) + 60;
+  });
+  return Math.round(sec / 60);
+}
+
+// Genera una sesión editable para una división. opts: { minutes, goal, priorities[], equip[], busy[] }.
+export function generateWorkout(state, split, opts = {}) {
+  const sp = SPLITS[split]; if (!sp) throw new Error('División desconocida');
+  const goal = opts.goal || 'hipertrofia'; const used = new Set(); const items = []; const warnings = [];
+  const slots = [...sp.slots];
+  for (const m of opts.priorities || []) if (!slots.some(s => s.m === m) && Object.values(SPLITS[split].slots).length) { /* prioridad fuera de la división: se avisa */ warnings.push(`${MUSCLE_LABEL[m] || m} no entra en ${sp.name}: elegí otra división para priorizarlo.`); }
+  for (const slot of slots) {
+    const [x] = candidates(state, slot, opts, used);
+    if (!x) { warnings.push(`Sin ejercicio disponible para ${MUSCLE_LABEL[slot.m]} con el equipo elegido.`); continue; }
+    used.add(x.id);
+    items.push(itemFor(state, x, goal, opts, `${MUSCLE_LABEL[slot.m]}${slot.kind === 'comp' ? ' · multiarticular' : ''}`));
+  }
+  const fitted = fitToTime(state, items, opts.minutes);
+  if (fitted.cut) warnings.push(`Para entrar en ${opts.minutes} min se recortaron ${fitted.cut}.`);
+  if (opts.minutes && estimateMinutes(fitted.items, state) > opts.minutes) warnings.push(`Aun recortada dura unos ${estimateMinutes(fitted.items, state)} min.`);
+  return { split, name: sp.name, goal, items: fitted.items, minutes: estimateMinutes(fitted.items, state), warnings };
+}
+// Recorta para el tiempo: primero series de aislamiento, después de multiarticulares (mínimo 2 cada uno),
+// y solo entonces quita los últimos ejercicios (mínimo 3).
+export function fitToTime(state, items, minutes) {
+  if (!minutes) return { items, cut: '' };
+  let out = items.map(x => ({ ...x })); const cuts = [];
+  for (const comp of [false, true]) for (let i = out.length - 1; i >= 0 && estimateMinutes(out, state) > minutes; i--) if ((exInfo(state, out[i].ex).kind === 'comp') === comp && out[i].sets > 2) { out[i].sets--; cuts.push('series'); }
+  while (out.length > 3 && estimateMinutes(out, state) > minutes) { cuts.push('ejercicios'); out.pop(); }
+  const n = cuts.filter(c => c === 'ejercicios').length, s = cuts.filter(c => c === 'series').length;
+  return { items: out, cut: [s && `${s} serie${s > 1 ? 's' : ''}`, n && `${n} ejercicio${n > 1 ? 's' : ''}`].filter(Boolean).join(' y ') };
+}
+// Cambia un solo ejercicio por la siguiente mejor opción para el mismo músculo, sin tocar el resto.
+export function regenerateItem(state, items, index, opts = {}) {
+  const cur = items[index]; if (!cur) return items;
+  const x0 = exInfo(state, cur.ex);
+  const m = Object.entries(x0.muscles).filter(([, w]) => w >= 1).map(([k]) => k)[0];
+  const used = new Set(items.map(i => i.ex));
+  const [x] = candidates(state, { m, kind: x0.kind }, opts, used);
+  if (!x) return items;
+  const out = items.map(i => ({ ...i }));
+  out[index] = { ...out[index], ex: x.id, rest: x.rest || out[index].rest, why: cur.why };
+  return out;
+}
+
+// ---------- plan semanal ----------
+// Qué toca un día según el plan activo: la n-ésima sesión entrenable de la semana usa cycle[n % len].
+export function planForDate(state, date) {
+  const p = Object.values(state.weekPlans || {}).find(x => x.active && !x.archived); if (!p) return null;
+  const dow = ((new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7) + 1; // 1 = lunes
+  const days = [...p.days].sort((a, b) => a - b);
+  const idx = days.indexOf(dow);
+  const cycle = WEEK_SPLITS[p.split]?.cycle || [];
+  const week = Math.floor((Date.parse(weekStart(date)) - Date.parse(weekStart(p.start || date))) / 6048e5);
+  if (idx < 0) return { plan: p, rest: true, next: nextTraining(days, dow, cycle, week) };
+  return { plan: p, split: cycle[(week * days.length + idx) % cycle.length], dow };
+}
+function nextTraining(days, dow, cycle, week) { const after = days.find(d => d > dow); return after ? { dow: after, split: cycle[(week * days.length + days.indexOf(after)) % cycle.length] } : { dow: days[0], split: cycle[((week + 1) * days.length) % cycle.length] }; }
+export const DOW = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+// Calendario de ejemplo de una semana para un plan.
+export function weekPreview(split, days) {
+  const cycle = WEEK_SPLITS[split]?.cycle || []; const ds = [...days].sort((a, b) => a - b);
+  return [1, 2, 3, 4, 5, 6, 7].map(d => ({ dow: d, label: DOW[d], split: ds.includes(d) ? cycle[ds.indexOf(d) % cycle.length] : null }));
+}
+
+// Convierte una rutina guardada en el plan congelado de una sesión (copia: editarla hoy no cambia la plantilla).
+export function toSessionPlan(items, name) {
+  return items.map(it => ({ ex: it.ex, sets: it.sets, lo: it.lo, hi: it.hi, rir: it.rir, rest: it.rest, note: it.note || '', why: it.why || name }));
+}

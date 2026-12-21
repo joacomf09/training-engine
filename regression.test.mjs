@@ -8,6 +8,8 @@ import * as E from './engine.js';
 import * as M from './mobile.js';
 import * as charts from './charts.js';
 import { muscleMap } from './body.js';
+import * as R from './routines.js';
+import * as L from './library.js';
 
 // IndexedDB mínima: transacciones serializadas, cursor hacia atrás, add() que falla con clave repetida.
 function fakeDB() {
@@ -40,7 +42,7 @@ const values = new Map();
 const localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, String(v)), removeItem: k => values.delete(k) };
 const db0 = fakeDB();
 const elStub = () => ({ className: '', innerHTML: '', textContent: '', dataset: {}, value: '' });
-const data = { ...M, ...charts, muscleMap, createCloud: () => ({ configured: false }), E, localStorage, assert, db0, structuredClone,
+const data = { ...M, ...charts, muscleMap, R, L, createCloud: () => ({ configured: false }), E, localStorage, assert, db0, structuredClone,
   document: { querySelector: () => elStub(), querySelectorAll: () => [], addEventListener() {}, documentElement: { dataset: {} }, body: { classList: { toggle() {} } } },
   window: { addEventListener() {}, scrollTo() {} }, navigator: {}, history: { replaceState() {} }, location: { hash: '', pathname: '/' } };
 
