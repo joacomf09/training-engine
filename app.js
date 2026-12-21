@@ -503,6 +503,29 @@ function logCtx() {
   const intra = open.deload ? null : E.intraSuggestion(ST, d.exId, it, open.id);
   return { d, open, items, it, ex, done, work, sug, intra };
 }
+// Al alcanzar el objetivo, el borrador solo se muestra si fue solicitada otra serie.
+function planReached(c) { return c.it.sets > 0 && c.work.length >= c.it.sets; }
+function awaitingNext(c) { return planReached(c) && !c.d.extraSet; }
+function nextPendingItem(open, slot) {
+  const { items, sets } = sessionItems(open);
+  const pending = it => it && it.slot !== slot && it.sets > 0 && sets.filter(s => s.slot === it.slot && !s.warmup).length < it.sets;
+  const partner = items.find(it => it.slot === partnerOf(open, slot));
+  if (pending(partner)) return partner;
+  const i = items.findIndex(it => it.slot === slot);
+  return [...items.slice(i + 1), ...items.slice(0, i < 0 ? 0 : i)].find(pending);
+}
+function completedExercise(c) {
+  const next = nextPendingItem(c.open, c.d.slot);
+  const { d, done, work, it } = c;
+  const nextId = next && ((LS.get('draftSlots') || {})[c.open.id + '/' + next.slot] || E.sessionSets(ST, c.open.id).filter(s => s.slot === next.slot).at(-1)?.exId || next.ex);
+  return `<section class="card"><h2 class="hi" style="margin-top:0" role="status">✓ Ejercicio completado</h2><p>${work.length} series de trabajo · objetivo ${it.sets}</p></section>
+    ${next ? `<p class="sub">Siguiente · <b>${esc(E.exInfo(ST, nextId).name)}</b></p>` : ''}
+    <div style="display:grid;gap:8px;margin:12px 0 16px">
+      <button class="btn primary block" style="min-height:var(--cta)" data-a="nextExercise">${next ? 'Siguiente ejercicio →' : 'Terminar sesión'}</button>
+      <button class="btn ghost block" style="font-size:.875rem" data-a="extraSet">+ Hacer una serie más</button>
+    </div>
+    ${done.length ? setsTable(c, false) : ''}`;
+}
 // Qué tarjeta va en lima: con ajuste entre series activo, ninguna; si no, el dato que cambia respecto de la sesión anterior.
 function focusField(c) {
   if (c.d.warmup || c.open.deload) return null;
@@ -513,13 +536,14 @@ function focusField(c) {
 function vLog() {
   const c = logCtx(); const { d, open, items, it, ex, done, work, sug, intra } = c;
   const tags = ssTags(open, items), partner = partnerOf(open, d.slot);
-  const nSet = work.length + 1, total = it.sets || 0;
+  const nSet = work.length + 1, total = it.sets || 0, complete = awaitingNext(c);
   const tl = E.exerciseTimeline(ST, d.exId).filter(x => x.sessionId !== open.id).slice(-8);
   const restPanelOn = timerOn() && TM.slot === d.slot && TM.mode === 'panel';
   const ctxs = E.contexts(ST, d.exId).filter(x => !x.current);
   const day = E.refDay(open.dayId);
   let h = `<div class="top"><button class="back" data-a="close" aria-label="Volver a la sesión">${ICON.back}${esc(day?.name || 'Sesión')}</button><span class="swclock sub" style="font-family:var(--disp);font-weight:700"></span></div>
-    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${d.warmup ? 'Aproximación' : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}${sug.painHold ? '<span class="pill sore">Sin aumentos: molestias</span>' : ''}</div></div>`;
+    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${complete ? 'Series completadas' : d.warmup ? 'Aproximación' : nSet > total && total ? `Serie extra ${nSet}` : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}${sug.painHold ? '<span class="pill sore">Sin aumentos: molestias</span>' : ''}</div></div>`;
+  if (complete) return h + completedExercise(c);
   if (restPanelOn) return h + restPanel(c) + setsTable(c) + `<div style="height:20px"></div>`;
   h += machineRow(d.exId);
   // gráfico contextual con degradado (cada punto = una sesión comparable)
@@ -607,11 +631,11 @@ function controls(c, focus) {
     <div class="vcard ${focus === 'reps' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Repeticiones</div>' : ''}<label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
       <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>${barPanel(b)}`;
 }
-function setsTable(c) {
+function setsTable(c, showDraft = true) {
   const { done, d, ex } = c;
   const rows = done.map((s, i) => { const pr = E.prsForSet(ST, s).length; const sx = s.exId !== d.exId ? E.exInfo(ST, s.exId).name + ' · ' : ''; return `<tr class="saved"><td><button data-a="editSet" data-v="${s.id}" aria-label="Corregir serie ${i + 1}">${s.warmup ? 'A' : done.filter(x => !x.warmup && x.seq <= s.seq).length}</button></td><td><button data-a="editSet" data-v="${s.id}">${esc(sx)}${s.machine ? esc("M" + s.machine + " · ") : ""}${f(s.load)}${s.unit !== ex.unit ? " " + esc(UNIT[s.unit]) : ""}${s.drops?.length ? `<span class="tiny"> +${s.drops.length}d</span>` : ''}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.reps}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.rir == null ? '–' : s.rir === 4 ? '4+' : s.rir}</button></td><td class="ok">${pr ? '★' : '✓'}${s.pain ? '<span style="color:var(--sore)"> !</span>' : ''}</td></tr>`; }).join('');
   const cur = `<tr class="cur"><td>${d.warmup ? 'A' : c.work.length + 1}</td><td data-cur="load">${f(d.load)}</td><td data-cur="reps">${d.reps ?? '–'}</td><td>${d.rir == null ? '–' : d.rir === 4 ? '4+' : d.rir}</td><td></td></tr>`;
-  return `<table class="sets" aria-label="Series de esta sesión"><thead><tr><th>Serie</th><th>${esc(UNIT[ex.unit])}</th><th>Reps</th><th>RIR</th><th></th></tr></thead><tbody>${rows}${timerOn() && TM.slot === d.slot && TM.mode === 'panel' ? '' : cur}</tbody></table>${done.length ? '<p class="tiny" style="text-align:center">Tocá una fila guardada para corregirla.</p>' : ''}`;
+  return `<table class="sets" aria-label="Series de esta sesión"><thead><tr><th>Serie</th><th>${esc(UNIT[ex.unit])}</th><th>Reps</th><th>RIR</th><th></th></tr></thead><tbody>${rows}${!showDraft || (timerOn() && TM.slot === d.slot && TM.mode === 'panel') ? '' : cur}</tbody></table>${done.length ? '<p class="tiny" style="text-align:center">Tocá una fila guardada para corregirla.</p>' : ''}`;
 }
 function restPanel(c) {
   const { d, work, ex } = c;
@@ -1074,7 +1098,7 @@ function nextLabelAfter(open, slot, exId) {
   const done = sets.filter(s => s.slot === slot && !s.warmup).length;
   const name = E.exInfo(ST, exId).name;
   if (it && done < (it.sets || 0)) return `${name} · serie ${done + 1} de ${it.sets}`;
-  const nxt = items.find(x => sets.filter(s => s.slot === x.slot && !s.warmup).length < (x.sets || 0));
+  const nxt = nextPendingItem(open, slot);
   return nxt ? `Siguiente: ${E.exInfo(ST, nxt.ex).name}` : 'Último ejercicio hecho';
 }
 function goLog(slot, exId) { UI.tab="hoy"; initDraft(slot, exId); UI.slot = slot; UI.screen = 'log'; UI.needRir = false; UI.moreOpen = false; window.scrollTo(0, 0); render(); }
@@ -1231,6 +1255,22 @@ const A = {
   useAdj: el => { readDraftInputs(); Object.assign(UI.draft, { load: +el.dataset.l, reps: +el.dataset.r, ignoreAdj: true }); saveDraft(); render(); },
   ignoreAdj: () => { readDraftInputs(); UI.draft.ignoreAdj = true; saveDraft(); render(); },
   useAlt: () => { readDraftInputs(); const c = logCtx(); if (c.sug.alt) Object.assign(UI.draft, { load: c.sug.alt.load, reps: c.sug.alt.reps }); saveDraft(); render(); },
+  nextExercise: () => {
+    if (UI.saving || !UI.draft || !E.openSession(ST)) return;
+    const c = logCtx(); if (!awaitingNext(c)) return;
+    const next = nextPendingItem(c.open, c.d.slot);
+    if (TM.slot === c.d.slot) stopTimer();
+    if (next) goLog(next.slot);
+    else { UI.screen = 'session'; window.scrollTo(0, 0); render(); A.endSheet(); }
+  },
+  extraSet: () => {
+    if (UI.saving || !UI.draft || !E.openSession(ST)) return;
+    const c = logCtx(); if (!awaitingNext(c)) return;
+    if (TM.slot === c.d.slot) stopTimer();
+    c.d.extraSet = true;
+    c.d.warmup = false;
+    saveDraft(); UI.moreOpen = false; window.scrollTo(0, 0); render();
+  },
   saveSet: async () => {
     if (UI.saving) return; // bloqueo de doble envío
     ensureAudio(); readDraftInputs();
@@ -1240,6 +1280,7 @@ const A = {
     if (d.context && d.context !== E.currentKey(ST, d.exId)) {
       initDraft(d.slot, d.exId); render(); return toast('Cambió el equipo. Revisá los valores antes de guardar.');
     }
+    if (awaitingNext(logCtx())) return render();
     if (invalidSet(d)) return toast(invalidSet(d));
     const breakdown = barBreakdown(E.exInfo(ST,d.exId),d.load);
     if (breakdown && d.load < breakdown.bar) return toast(breakdown.label);
@@ -1255,16 +1296,19 @@ const A = {
     const prs = saved ? E.prsForSet(ST, saved) : [];
     const wasWarm = d.warmup;
     // nuevo borrador para la próxima serie (los valores se conservan)
-    Object.assign(d, { setId: 'T' + uid(), drops: [], pain: null, rir: null, ignoreAdj: false });
+    Object.assign(d, { setId: 'T' + uid(), drops: [], pain: null, rir: null, ignoreAdj: false, extraSet: false });
     if (wasWarm) { d.warmup = false; const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: open.id }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } }
     saveDraft();
     const undo = { a: 'undoSet', v: id, label: 'Deshacer' };
     if (prs.length) toast('★ Récord de ' + prs.map(p => PR_LABEL[p.type]).join(', '), 'pr', undo); else toast('Serie guardada', '', undo);
+    if (awaitingNext(logCtx())) {
+      stopTimer(); window.scrollTo(0, 0); render(); return;
+    }
     const partner = partnerOf(open, d.slot);
     if (partner && !wasWarm) {
       const sets = E.sessionSets(ST, open.id);
       const mine = sets.filter(s => s.slot === d.slot && !s.warmup).length, theirs = sets.filter(s => s.slot === partner && !s.warmup).length;
-      if (theirs < mine) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
+      if (theirs < mine && theirs < (findItem(partner).it.sets || Infinity)) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
     }
     const { it } = findItem(d.slot);
     startRest(wasWarm ? 60 : restFor(d.exId, it), { label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
@@ -1274,6 +1318,7 @@ const A = {
     const id = el.dataset.v; const s = ST.sets.find(x => x.id === id); if (!s) return;
     await emit('DEL', { id }, { silent: true });
     if (UI.draft && UI.draft.slot === s.slot && UI.draft.exId===s.exId && E.currentKey(ST,s.exId)===E.setKey(ST,s)) Object.assign(UI.draft, { load: +s.load || 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, drops: (s.drops || []).map(x => ({ ...x })), pain: s.pain || null });
+    if (UI.draft?.slot === s.slot && UI.draft.sessionId === s.sessionId && E.openSession(ST)?.id === s.sessionId) UI.draft.extraSet = planReached(logCtx());
     if (TM.slot === s.slot) stopTimer();
     saveDraft(); $('#toast').className = 'toast'; render(); toast('Serie deshecha');
   },
