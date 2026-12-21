@@ -564,4 +564,51 @@ ok('0.5.1 dos prensas del mismo gimnasio y series antiguas quedan separadas', ()
   assert.equal(E.intraSuggestion(state('3'),'prensa',{lo:15},'a'),null);
   assert.match(E.exportCSV(state('2')),/maquina/);
 });
+ok('0.6.1 preferencias en el registro: PREF se reconstruye y entra al respaldo', () => {
+  const evs = [ev('INIT',{settings:E.DEFAULT_SETTINGS}), ev('PREF',{name:'Prueba',silent:true}), ev('PREF',{silent:false,theme:'light'})];
+  const st = E.replay(evs);
+  assert.deepEqual(st.prefs, {name:'Prueba',silent:false,theme:'light'});
+  const back = E.parseBackup(JSON.stringify(E.makeBackup(evs,'0.6.1')));
+  assert.deepEqual(E.replay(back).prefs, st.prefs);
+  assert.equal(E.stateCounts(st).preferencias, 3);
+});
+ok('0.6.1 migración de te.forza: idempotente, descansos a EX_PREF, respeta un descanso explícito', () => {
+  const base = [ev('INIT',{settings:E.DEFAULT_SETTINGS}), ev('EX_PREF',{exId:'jalon',rest:150})];
+  const ls = {name:'Prueba',kg:'80',rests:{prensa:180,jalon:60,raro:5}};
+  const mig = E.prefsMigration(E.replay(base), ls);
+  assert.deepEqual(mig.map(([t,p]) => [t,p.exId||null]), [['PREF',null],['EX_PREF','prensa']]);
+  assert.equal(mig[0][1].rests, undefined);
+  const after = E.replay([...base, ...mig.map(([t,p]) => ev(t,p))]);
+  assert.equal(after.prefs.name, 'Prueba');
+  assert.equal(E.exInfo(after,'prensa').rest, 180);
+  assert.equal(E.exInfo(after,'jalon').rest, 150);
+  assert.deepEqual(E.prefsMigration(after, ls), []);
+  assert.equal(E.prefsMigration(E.replay(base), null).length, 1);
+  // Una clave nueva en te.forza después de migrar se copia; los descansos no se repiten.
+  const later = E.prefsMigration(after, {...ls, simple:true});
+  assert.deepEqual(later, [['PREF',{simple:true}]]);
+});
+ok('0.6.1 restablecer descanso con rest:null vuelve al valor general', () => {
+  const st = E.replay([ev('INIT',{settings:E.DEFAULT_SETTINGS}), ev('EX_PREF',{exId:'prensa',rest:200}), ev('EX_PREF',{exId:'prensa',rest:null})]);
+  assert.equal(E.exInfo(st,'prensa').rest ?? null, null);
+});
+ok('0.6.1 respaldo antiguo (0.6.0, sin PREF) sigue siendo válido', () => {
+  const old = {app:'training-engine',schema_version:1,app_version:'0.6.0',events:[ev('INIT',{settings:E.DEFAULT_SETTINGS}), set('a','2027-01-12','prensa',100,10,1)]};
+  const evs = E.parseBackup(JSON.stringify(old));
+  const v = E.verifyBackup(evs);
+  assert.equal(v.ok, true); assert.equal(v.counts.series, 1); assert.equal(v.counts.preferencias, 0);
+  assert.throws(() => E.parseBackup('{"app":"otra","events":[]}'), /incompatible/);
+  assert.throws(() => E.parseBackup('no es json'));
+  assert.equal(E.verifyBackup([{seq:1,type:'INIT',ts:'x'},{seq:1,type:'SET',ts:'x'}]).ok, false);
+});
 console.log('Todas las pruebas OK');
+
+ok('RIR opcional: no se presupone margen para aumentar carga', () => {
+  seq=0;
+  const st=E.replay([set('r','2027-01-12','press_banca',80,8,null),set('r','2027-01-12','press_banca',80,8,2),set('r','2027-01-12','press_banca',80,8,2)]);
+  const sug=E.suggestion(st,'press_banca',item);
+  assert.equal(sug.load,80);
+  assert.equal(sug.kind,'consolidar');
+  assert.match(sug.why,/Sin RIR completo/);
+  assert.equal(E.weekSets(st,'2027-01-11').hardTotal,3);
+});

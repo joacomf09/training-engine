@@ -156,6 +156,8 @@ export const REFERENCE = {
   ],
 };
 export const refDay = id => REFERENCE.days.find(d => d.id === id) || null;
+// Nombre visible de una sesión: día de Cayo, rutina guardada o libre.
+export function sessionName(se) { return refDay(se?.dayId)?.name || se?.name || 'Libre'; }
 
 // Próximo día de la rotación: el que sigue al último que hiciste.
 export function nextRefDay(state) {
@@ -338,6 +340,25 @@ export function weekHistory(state, weeks = 8, today) {
 // Plan del día. Orden: fijos → accesorios de la última vez que hiciste ese día → resto del repertorio de Cayo
 // (por frecuencia). Objetivo por músculo = foco del día × semana del bloque + ajuste por sensaciones + prioridad,
 // recortado por el tope semanal. Tope de tiempo: compuestos ~3,5 min por serie, aislamiento ~2,5.
+// P-19: el día de Cayo con versión personal usa los ejercicios y la prescripción de esa versión;
+// la periodización (descarga y RIR del mesociclo) sigue aplicándose. Sin versión: plan original.
+export function planDayFor(state, dayId, date) {
+  const base = planDay(state, dayId, date); if (!base) return base;
+  const tid = state.dayVersions?.[dayId], t = tid && state.templates?.[tid];
+  if (!t || t.archived || !t.items?.length) return base;
+  const mi = base.meso;
+  // La versión guarda la prescripción base; el ciclo (descarga, RIR de la semana) se aplica solo al empezar.
+  const items = t.items.map(it => ({ ...it, sets: mi?.deload ? Math.max(1, Math.ceil(it.sets / 2)) : it.sets, rir: Math.min(4, (it.rir ?? 1) + (mi?.rirAdj || 0)), deload: !!mi?.deload, personal: true, baseSets: it.sets, baseRir: it.rir ?? 1 }));
+  return { ...base, items, total: items.reduce((n, x) => n + (x.sets || 0), 0), personal: t.id, personalName: t.name };
+}
+// P-19: cargas reales de la última vez, serie por serie (solo trabajo, mismo contexto de máquina/unidad/gimnasio).
+// Prefiere la última sesión comparable; si en esa se omitió el ejercicio, usa el último historial disponible.
+export function lastActuals(state, exId, { excludeSession = null, prefer = null } = {}) {
+  const xs = exposures(state, exId).filter(x => x.sessionId !== excludeSession);
+  if (!xs.length) return null;
+  const pick = (prefer && [...xs].reverse().find(x => prefer(x.sessionId))) || xs.at(-1);
+  return { sessionId: pick.sessionId, date: pick.date, comparable: !!(prefer && prefer(pick.sessionId)), sets: pick.sets.map(s => ({ load: +s.load || 0, reps: s.reps, rir: s.rir ?? null })) };
+}
 export function planDay(state, dayId, date) {
   const day = refDay(dayId); if (!day) return null;
   const S = state.settings, gym = activeGym(state);
@@ -364,7 +385,8 @@ export function planDay(state, dayId, date) {
   const push = (it, sets, extra = {}) => {
     const ex = exInfo(state, it.ex);
     const rest = ex.rest || (ex.kind === 'comp' ? S.restComp : S.restIso);
-    const fin = { ...it, ...extra, sets, rest, rir: Math.min(4, (it.rir ?? 1) + mi.rirAdj), deload: mi.deload };
+    // baseSets/baseRir: la prescripción sin ajustes del ciclo (descarga, RIR de la semana). Es lo que se guarda en una rutina.
+    const fin = { ...it, ...extra, sets, rest, rir: Math.min(4, (it.rir ?? 1) + mi.rirAdj), deload: mi.deload, baseSets: extra.baseSets ?? sets, baseRir: it.rir ?? 1 };
     items.push(fin); add(it, sets); total += sets; time += minutes(it, sets);
   };
   for (const a0 of day.anchors) {
@@ -372,13 +394,14 @@ export function planDay(state, dayId, date) {
     if (unavailable.has(a.ex)) { const sub = day.pool.find(p => !unavailable.has(p.ex) && prim(p.ex).some(m => prim(a0.ex).includes(m))); if (!sub) continue; a = sub; }
     const n = Math.max(0, ...prim(a.ex).map(need));
     let sets = a.sets + (n > a.sets + 2 ? 1 : 0); // los fijos nunca bajan de lo que prescribe Cayo (salvo descarga)
+    const normal = sets;
     if (mi.deload) sets = Math.max(1, Math.ceil(a.sets / 2));
-    push(a, sets, { anchor: true });
+    push(a, sets, { anchor: true, baseSets: normal });
   }
   // Gemelos están previstos en todos los días de pierna, incluso si el objetivo semanal ya se alcanzó.
   const calves=day.pool.find(it=>it.ex==='gemelos');
   if (calves && !items.some(it=>it.ex==='gemelos')) {
-    push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets);
+    push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets, { baseSets: calves.sets });
   }
   const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
   const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
@@ -395,7 +418,7 @@ export function planDay(state, dayId, date) {
     let sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
     if (mi.deload) sets = Math.max(1, Math.min(sets, Math.ceil(it.sets / 2)));
     if (time + minutes(it, sets) > budget) { sets = Math.floor((budget - time) / (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5)); if (sets < 2) continue; }
-    push(it, sets);
+    push(it, sets, { baseSets: mi.deload ? it.sets : sets });
   }
   for (const it of items) it.why = prim(it.ex).map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana${adjs[m] ? ` · ajuste ${adjs[m] > 0 ? '+' : ''}${adjs[m]} por sensaciones` : ''}`).join(' · ');
   return { day, items, target, done, total, minutes: Math.round(time), meso: mi, gym };
@@ -411,22 +434,30 @@ export function weekStart(s) { const d = parseYmd(s); const wd = (d.getDay() + 6
 // ---------- replay ----------
 export function replay(events) {
   const st = {
-    settings: { ...DEFAULT_SETTINGS }, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
+    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, templates: {}, weekPlans: {}, dayVersions: {}, routines: {}, activeRoutine: null,
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
-  const deleted = new Set(), seenSet = new Set(), edits = [];
+  const deleted = new Set(), seenSet = new Set(), edits = [], rests = new Map();
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   for (const ev of sorted) {
     const p = ev.payload || {};
     switch (ev.type) {
       case 'INIT': Object.assign(st.settings, p.settings || {}); break;
       case 'SETTINGS': Object.assign(st.settings, p); break;
+      case 'PREF': Object.assign(st.prefs, p); break;
       case 'EX_PREF': st.exPrefs[p.exId] = { ...(st.exPrefs[p.exId] || {}), ...p }; delete st.exPrefs[p.exId].exId; break;
-      case 'EXERCISE': st.customEx[p.id] = p; break;
+      case 'EXERCISE': st.customEx[p.id] = { ...(st.customEx[p.id] || {}), ...p }; break;
+      // P-18: rutinas guardadas y planes semanales. Un evento con el mismo id reemplaza la versión anterior.
+      case 'TEMPLATE': st.templates[p.id] = { ...(st.templates[p.id] || {}), ...p }; break;
+      // P-19: versión personal de un día de Cayo (null = volver a la original; la versión queda guardada).
+      case 'DAY_VERSION': if (p.dayId) st.dayVersions[p.dayId] = p.templateId || null; break;
+      // P-19: la decisión sobre la rutina al cerrar es única por sesión (una confirmación repetida no hace nada).
+      case 'SESSION_DECISION': { const se = st.sessions[p.sessionId]; if (se && !se.decision) se.decision = { choice: p.choice, templateId: p.templateId || null, ts: ev.ts }; break; }
+      case 'WEEK_PLAN': if (p.active) for (const w of Object.values(st.weekPlans)) w.active = false; st.weekPlans[p.id] = { ...(st.weekPlans[p.id] || {}), ...p }; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
-      case 'SESSION_START': if (st.sessions[p.id]) break; st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, supersets: [], start: ev.ts, end: null, note: '' }; break;
+      case 'SESSION_START': if (st.sessions[p.id]) break; st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, name: p.name || null, templateId: p.templateId || null, split: p.split || null, supersets: [], start: ev.ts, end: null, note: '' }; break;
       case 'SESSION_LAYOUT': {
         const se = st.sessions[p.sessionId]; if (!se || se.end) break;
         const clean = xs => Array.isArray(xs) ? [...new Set(xs.filter(x => typeof x === 'string'))] : [];
@@ -451,6 +482,8 @@ export function replay(events) {
         break;
       }
       case 'SET_EDIT': edits.push({ ...p, ts: ev.ts }); break;
+      // Una medición por serie; terminar el descanso después del cero actualiza la misma medición.
+      case 'SET_REST': if (Number.isInteger(p.seconds) && p.seconds >= 0) rests.set(p.id, p.seconds); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;
       case 'BODY': st.bodies.push({ ...p, ts: ev.ts }); break;
       case 'WEIGHT': st.weights.push({ ...p, ts: ev.ts }); break;
@@ -462,6 +495,7 @@ export function replay(events) {
   const EDITABLE = ['load', 'reps', 'rir', 'warmup', 'drops', 'pain', 'exId', 'machine'];
   for (const e of edits) { const s = st.sets.find(x => x.id === e.id); if (!s) continue; for (const k of EDITABLE) if (k in e) s[k] = e[k]; s.edited = e.ts; }
   st.sets = st.sets.filter(s => !deleted.has(s.id) && !deleted.has(s.sessionId));
+  for (const s of st.sets) if (!s.warmup && rests.has(s.id)) s.restSeconds = rests.get(s.id);
   // Con un solo gimnasio configurado, una serie sin gimnasio es inequívoca.
   if ((st.settings.gyms || []).length <= 1) for (const s of st.sets) if (!s.gymId) s.gymId = (st.settings.gyms?.[0] || DEFAULT_GYM).id;
   for (const id of Object.keys(st.sessions)) if (deleted.has(id)) delete st.sessions[id];
@@ -506,12 +540,17 @@ export function orderedSessionItems(items, layout = {}) {
   const rank = new Map((layout.order || []).map((slot,i)=>[slot,i]));
   return [...items].sort((a,b)=>(rank.get(a.slot)??Infinity)-(rank.get(b.slot)??Infinity));
 }
+// Promedio histórico de descansos medidos por reloj; no inventa datos para series antiguas.
+export function restAverage(state, exId, from = '0000-01-01', to = '9999-12-31') {
+  const values = state.sets.filter(s => s.exId === exId && !s.warmup && s.date >= from && s.date <= to && Number.isInteger(s.restSeconds) && s.restSeconds >= 0).map(s => s.restSeconds);
+  return { count: values.length, seconds: values.length ? Math.round(values.reduce((a,b) => a+b,0)/values.length) : null };
+}
 export function sessionSets(state, sessionId) { return state.sets.filter(s => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq); }
 
 // ---------- series duras y conteo semanal ----------
 export function isHard(set, settings = DEFAULT_SETTINGS) {
   if (set.warmup) return false;
-  if (set.rir == null) return true; // sin RIR anotado se cuenta (el registro siempre lo pide)
+  if (set.rir == null) return true; // sin RIR anotado se cuenta como estimación de serie de trabajo
   return set.rir <= settings.hardRir;
 }
 
@@ -652,7 +691,12 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   }
   const needed = Math.max(1, item.sets || 1);
   const allAtTop = last.sets.length >= needed && last.sets.every(s => (+s.load || 0) === top && +s.reps >= item.hi);
-  const minRir = Math.min(...last.sets.map(s => (s.rir == null ? target : +s.rir)));
+  const missingRir = last.sets.some(s => s.rir == null);
+  const minRir = Math.min(...last.sets.map(s => (s.rir == null ? -Infinity : +s.rir)));
+  if (allAtTop && missingRir) {
+    return out({ load: top, reps: item.hi, rir: target, kind: 'consolidar',
+      why: `Llegaste al tope de reps con ${fmt(top)}. Sin RIR completo no puedo confirmar margen para subir: mantené la carga o ajustala según tus sensaciones.` });
+  }
   if (allAtTop && minRir >= target) {
     const next = nextLoadUp(state, exId, top);
     const jump = top > 0 ? (next - top) / top : 0;
@@ -811,7 +855,28 @@ export function goalProgress(state, exId) {
 
 // ---------- integridad, CSV y verificación de respaldo (0.5.0) ----------
 export function stateCounts(state) {
-  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length };
+  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length,
+    rutinas: Object.values(state.templates || {}).filter(t => !t.archived).length, planes: Object.keys(state.weekPlans || {}).length, ejercicios: Object.keys(state.customEx || {}).length,
+    preferencias: Object.keys(state.prefs || {}).filter(k => !k.startsWith('_')).length, ajustesEjercicio: Object.keys(state.exPrefs || {}).length, gimnasios: (state.settings.gyms || []).length };
+}
+// 0.6.1: las preferencias de 0.6.0 vivían solo en localStorage (te.forza), fuera del respaldo.
+// Devuelve los eventos que las pasan al registro. Idempotente: solo copia claves que el registro no tiene,
+// y los descansos por ejercicio (rests → EX_PREF.rest) una única vez, sin pisar un descanso explícito.
+export function prefsMigration(state, ls) {
+  const src = ls && typeof ls === 'object' ? ls : {};
+  const { rests, ...rest } = src;
+  const have = state.prefs || {};
+  const patch = Object.fromEntries(Object.entries(rest).filter(([k, v]) => !k.startsWith('_') && have[k] === undefined && v !== undefined));
+  const first = !have._migratedLS;
+  const out = [];
+  if (first || Object.keys(patch).length) out.push(['PREF', { ...patch, ...(first ? { _migratedLS: true } : {}) }]);
+  if (first) for (const [exId, sec] of Object.entries(rests || {})) {
+    const v = Number(sec);
+    if (!(v >= 15 && v <= 900)) continue;
+    if (state.exPrefs?.[exId]?.rest != null) continue;
+    out.push(['EX_PREF', { exId, rest: v }]);
+  }
+  return out;
 }
 // Revisa un respaldo en una base temporal (replay en memoria) antes de reemplazar nada.
 export function verifyBackup(events) {
@@ -831,10 +896,10 @@ export function verifyBackup(events) {
 export function exportCSV(state) {
   const q = v => { const t = String(v ?? ''); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const gyms = Object.fromEntries(state.settings.gyms.map(g => [g.id, g.name]));
-  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina'].join(',')];
+  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina', 'descanso_segundos'].join(',')];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
     const se = state.sessions[s.sessionId];
-    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || ''].map(q).join(','));
+    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || '', s.restSeconds ?? ''].map(q).join(','));
   }
   return rows.join('\n') + '\n';
 }
@@ -864,7 +929,7 @@ export function parseBackup(text) {
 export function exportForAI(state, today) {
   const r = routine(state);
   const head = `Datos de FORZA al ${today}. Rutina activa: ${r ? r.name : 'ninguna'}. Fase: ${state.settings.phase || 's/d'}.
-Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Conteo fraccional: indirectas = ${state.settings.indirect}.
+Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Si falta RIR, se cuenta como estimación de serie de trabajo. Conteo fraccional: indirectas = ${state.settings.indirect}.
 Analizá progresión por ejercicio, volumen semanal por músculo y estancamientos. Separá lo demostrado de lo supuesto.`;
   const rows = ['fecha,ejercicio,carga,unidad,reps,rir,calentamiento,drops,molestia'];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
