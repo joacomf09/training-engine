@@ -389,5 +389,44 @@ await new Function(...Object.keys(data), source + `return (async () => {
   const back = E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS, APP_VERSION))));
   assert.deepEqual([back.templates.TA.version, back.dayVersions[cayo], back.sessions.P4.decision.choice], [2, null, 'save']);
   console.log('OK: P-19 · resumen honesto, guardar/mantener, versiones, día de Cayo restaurable, idempotente, cargas reales por serie y sugerencia aparte');
+  // ---------- auditoría PR #9 · 2. descarga: la rutina guarda la prescripción base ----------
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  await emit('SETTINGS', { meso: { start: '2027-01-11', weeks: 5 } }, { silent: true });
+  const normalD2 = E.planDay(ST, 'd2', '2027-01-27'), deloadD2 = E.planDayFor(ST, 'd2', '2027-02-10');
+  assert.ok(deloadD2.meso.deload && !normalD2.meso.deload);
+  const baseOf = ex => normalD2.items.find(x => x.ex === ex);
+  await emit('SESSION_START', { id: 'DL1', dayId: 'd2', date: '2027-02-10', plan: deloadD2.items, deload: true, gymId: 'g1' }, { silent: true });
+  await emit('SESSION_LAYOUT', { sessionId: 'DL1', order: deloadD2.items.map((x, i) => 'i' + i).reverse(), omitted: [] }, { silent: true });
+  await emit('SESSION_END', { id: 'DL1' }, { silent: true });
+  await A.routineSave({ dataset: { v: 'DL1' }, disabled: false });
+  const tplD2 = ST.templates['D-d2'];
+  for (const it of tplD2.items) { const b = deloadD2.items.find(x => x.ex === it.ex); assert.equal(it.sets, b.baseSets, 'guarda las series base de ' + it.ex); assert.equal(it.rir, b.baseRir, 'y el RIR base'); }
+  const weeks = ['2027-02-17', '2027-02-24', '2027-03-03', '2027-03-10', '2027-03-17'].map(d => [d, E.planDayFor(ST, 'd2', d)]);
+  for (const [d, pl] of weeks) {
+    const j = pl.items.find(x => x.ex === 'jalon'); const t = tplD2.items.find(x => x.ex === 'jalon');
+    if (pl.meso.deload) assert.ok(j.sets < t.sets, d + ': la siguiente descarga reduce');
+    else { assert.equal(j.sets, t.sets, d + ': semana normal con series base'); assert.equal(j.rir, Math.min(4, t.rir + pl.meso.rirAdj), d + ': RIR base + ajuste de la semana'); }
+  }
+  assert.ok(weeks.some(([, pl]) => pl.meso.deload) && weeks.some(([, pl]) => !pl.meso.deload), 'se probaron semanas normales y otra descarga');
+  assert.deepEqual(tplD2.items.map(x => x.ex), deloadD2.items.map(x => x.ex).reverse(), 'el orden sí se guarda');
+  // Sesión de descarga antigua (sin prescripción base): toma la de Cayo, no la reducida.
+  const legacy = R.itemsFromSession([{ slot: 'i0', ex: 'jalon', sets: 2, rir: 4, lo: 8, hi: 10 }], { deload: true, refItem: ex => ({ sets: 4, rir: 1 }) });
+  assert.deepEqual([legacy[0].sets, legacy[0].rir], [4, 1]);
+  // ---------- auditoría PR #9 · 3. gemelos en divisiones de pierna ----------
+  for (const split of ['lower', 'legs']) for (const minutes of [30, 45, 60, 0]) {
+    const w = R.generateWorkout(ST, split, { minutes });
+    assert.equal(w.items.filter(x => x.ex === 'gemelos').length, 1, split + ' ' + minutes + ' min con gemelos, sin duplicar');
+    const pi = w.items.findIndex(x => x.ex === 'prensa'), ci = w.items.findIndex(x => x.ex === 'gemelos');
+    if (pi >= 0) { const o = { id: 'gw' + split + minutes, dayId: null, split, plan: R.toSessionPlan(w.items, split), supersets: [] }; assert.equal(partnerOf(o, 'i' + pi), 'i' + ci, split + ' ' + minutes + ': prensa con gemelos'); }
+  }
+  assert.ok(!R.generateWorkout(ST, 'upper', { minutes: 30 }).items.some(x => x.ex === 'gemelos'), 'upper no suma gemelos');
+  // Versión propia de un día de pierna sin gemelos: no reaparecen. Sesión antigua de Cayo: sí.
+  const legD1 = E.planDay(ST, 'd1', today()).items;
+  await emitMany([['TEMPLATE', { id: 'D-d1', name: 'Piernas', baseDayId: 'd1', items: legD1.filter(i => i.ex !== 'gemelos') }], ['DAY_VERSION', { dayId: 'd1', templateId: 'D-d1' }]], { silent: true });
+  const mine = E.planDayFor(ST, 'd1', today());
+  assert.ok(!sessionItems({ id: 'pd1', dayId: 'd1', templateId: 'D-d1', plan: mine.items }).items.some(i => i.ex === 'gemelos'), 'omitidos y guardados no reaparecen');
+  assert.equal(sessionItems({ id: 'old1', dayId: 'd1', plan: legD1.filter(i => i.ex !== 'gemelos') }).items.filter(i => i.ex === 'gemelos').length, 1, 'sesiones antiguas de Cayo conservan el gemelo agregado');
+  console.log('OK: auditoría PR #9 · descarga no se guarda como base, semanas sucesivas y legado; gemelos en lower/legs con prensa y sin reaparecer si los quitaste');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));

@@ -347,7 +347,8 @@ export function planDayFor(state, dayId, date) {
   const tid = state.dayVersions?.[dayId], t = tid && state.templates?.[tid];
   if (!t || t.archived || !t.items?.length) return base;
   const mi = base.meso;
-  const items = t.items.map(it => ({ ...it, sets: mi?.deload ? Math.max(1, Math.ceil(it.sets / 2)) : it.sets, rir: Math.min(4, (it.rir ?? 1) + (mi?.rirAdj || 0)), deload: !!mi?.deload, personal: true }));
+  // La versión guarda la prescripción base; el ciclo (descarga, RIR de la semana) se aplica solo al empezar.
+  const items = t.items.map(it => ({ ...it, sets: mi?.deload ? Math.max(1, Math.ceil(it.sets / 2)) : it.sets, rir: Math.min(4, (it.rir ?? 1) + (mi?.rirAdj || 0)), deload: !!mi?.deload, personal: true, baseSets: it.sets, baseRir: it.rir ?? 1 }));
   return { ...base, items, total: items.reduce((n, x) => n + (x.sets || 0), 0), personal: t.id, personalName: t.name };
 }
 // P-19: cargas reales de la última vez, serie por serie (solo trabajo, mismo contexto de máquina/unidad/gimnasio).
@@ -384,7 +385,8 @@ export function planDay(state, dayId, date) {
   const push = (it, sets, extra = {}) => {
     const ex = exInfo(state, it.ex);
     const rest = ex.rest || (ex.kind === 'comp' ? S.restComp : S.restIso);
-    const fin = { ...it, ...extra, sets, rest, rir: Math.min(4, (it.rir ?? 1) + mi.rirAdj), deload: mi.deload };
+    // baseSets/baseRir: la prescripción sin ajustes del ciclo (descarga, RIR de la semana). Es lo que se guarda en una rutina.
+    const fin = { ...it, ...extra, sets, rest, rir: Math.min(4, (it.rir ?? 1) + mi.rirAdj), deload: mi.deload, baseSets: extra.baseSets ?? sets, baseRir: it.rir ?? 1 };
     items.push(fin); add(it, sets); total += sets; time += minutes(it, sets);
   };
   for (const a0 of day.anchors) {
@@ -392,13 +394,14 @@ export function planDay(state, dayId, date) {
     if (unavailable.has(a.ex)) { const sub = day.pool.find(p => !unavailable.has(p.ex) && prim(p.ex).some(m => prim(a0.ex).includes(m))); if (!sub) continue; a = sub; }
     const n = Math.max(0, ...prim(a.ex).map(need));
     let sets = a.sets + (n > a.sets + 2 ? 1 : 0); // los fijos nunca bajan de lo que prescribe Cayo (salvo descarga)
+    const normal = sets;
     if (mi.deload) sets = Math.max(1, Math.ceil(a.sets / 2));
-    push(a, sets, { anchor: true });
+    push(a, sets, { anchor: true, baseSets: normal });
   }
   // Gemelos están previstos en todos los días de pierna, incluso si el objetivo semanal ya se alcanzó.
   const calves=day.pool.find(it=>it.ex==='gemelos');
   if (calves && !items.some(it=>it.ex==='gemelos')) {
-    push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets);
+    push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets, { baseSets: calves.sets });
   }
   const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
   const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
@@ -415,7 +418,7 @@ export function planDay(state, dayId, date) {
     let sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
     if (mi.deload) sets = Math.max(1, Math.min(sets, Math.ceil(it.sets / 2)));
     if (time + minutes(it, sets) > budget) { sets = Math.floor((budget - time) / (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5)); if (sets < 2) continue; }
-    push(it, sets);
+    push(it, sets, { baseSets: mi.deload ? it.sets : sets });
   }
   for (const it of items) it.why = prim(it.ex).map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana${adjs[m] ? ` · ajuste ${adjs[m] > 0 ? '+' : ''}${adjs[m]} por sensaciones` : ''}`).join(' · ');
   return { day, items, target, done, total, minutes: Math.round(time), meso: mi, gym };

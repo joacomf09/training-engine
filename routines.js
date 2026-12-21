@@ -80,7 +80,8 @@ export function generateWorkout(state, split, opts = {}) {
     used.add(x.id);
     items.push(itemFor(state, x, goal, opts, `${MUSCLE_LABEL[slot.m]}${slot.kind === 'comp' ? ' · multiarticular' : ''}`));
   }
-  const fitted = fitToTime(state, items, opts.minutes, opts.priorities || []);
+  // Gemelos van en todas las divisiones de pierna: el recorte por tiempo no los quita.
+  const fitted = fitToTime(state, items, opts.minutes, opts.priorities || [], LEG_SPLITS.includes(split) ? ['gemelos'] : []);
   if (fitted.cut) warnings.push(`Para entrar en ${opts.minutes} min se recortaron ${fitted.cut}.`);
   if (fitted.kept.length) warnings.push(`Se conservó el trabajo directo de ${fitted.kept.map(m => MUSCLE_LABEL[m] || m).join(', ')} por ser prioridad.`);
   for (const m of priorityGaps(state, fitted.items, opts.priorities || [])) if (slots.some(s => s.m === m)) warnings.push(`${MUSCLE_LABEL[m] || m} es prioridad pero no quedó ejercicio directo: agregalo.`);
@@ -97,7 +98,8 @@ export function priorityCoverage(state, items, priorities = []) {
 export function priorityGaps(state, items, priorities = []) {
   return Object.entries(priorityCoverage(state, items, priorities)).filter(([, n]) => !n).map(([m]) => m);
 }
-export function fitToTime(state, items, minutes, priorities = []) {
+export const LEG_SPLITS = ['lower', 'legs'];
+export function fitToTime(state, items, minutes, priorities = [], protect = []) {
   if (!minutes) return { items, cut: '', kept: [] };
   let out = items.map(x => ({ ...x })); const cuts = []; const kept = new Set();
   const isPri = it => priorities.some(m => (exInfo(state, it.ex).muscles[m] || 0) >= 1);
@@ -110,7 +112,8 @@ export function fitToTime(state, items, minutes, priorities = []) {
   const lastDirect = (i) => priorities.filter(m => (exInfo(state, out[i].ex).muscles[m] || 0) >= 1 && out.filter(x => (exInfo(state, x.ex).muscles[m] || 0) >= 1).length === 1);
   while (out.length > 3 && estimateMinutes(out, state) > minutes) {
     let i = out.length - 1;
-    while (i >= 0 && lastDirect(i).length) { lastDirect(i).forEach(m => kept.add(m)); i--; }
+    const isProtected = j => protect.some(m => (exInfo(state, out[j].ex).muscles[m] || 0) >= 1);
+    while (i >= 0 && (lastDirect(i).length || isProtected(i))) { lastDirect(i).forEach(m => kept.add(m)); i--; }
     if (i < 0) break;
     out.splice(i, 1); cuts.push('ejercicios');
   }
@@ -197,6 +200,12 @@ export function sessionDiff(plan, finalItems) {
   const swaps = kept.filter(it => origSlots.includes(it.slot)).map(it => ({ from: orig.find(o => o.slot === it.slot).ex, to: it.ex })).filter(x => x.from !== x.to);
   return { order, omitted, added, swaps, changed: order || !!omitted.length || !!added.length || !!swaps.length };
 }
-export function itemsFromSession(finalItems) {
-  return finalItems.filter(it => !it.omitted).map(it => ({ ex: it.ex, sets: it.sets || 3, lo: it.lo ?? 8, hi: it.hi ?? 12, rir: it.rir ?? 1, ...(it.rest ? { rest: it.rest } : {}), note: it.note || '' }));
+// Guarda la prescripción BASE (sin descarga ni ajuste de RIR de la semana). Sesiones viejas sin base:
+// si eran de descarga, se toma la prescripción de referencia (refItem) en lugar de la reducida.
+export function itemsFromSession(finalItems, { deload = false, refItem = () => null } = {}) {
+  return finalItems.filter(it => !it.omitted).map(it => {
+    const ref = it.baseSets == null && (deload || it.deload) ? refItem(it.ex) : null;
+    const sets = it.baseSets ?? ref?.sets ?? it.sets ?? 3, rir = it.baseRir ?? ref?.rir ?? ((deload || it.deload) ? 1 : it.rir) ?? 1;
+    return { ex: it.ex, sets, lo: it.lo ?? 8, hi: it.hi ?? 12, rir, ...(it.rest ? { rest: it.rest } : {}), note: it.note || '' };
+  });
 }

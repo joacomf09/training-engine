@@ -32,7 +32,7 @@ const datos = async p => { for (const sel of ['#sheet button[data-a=closeSheet]'
 const login = async (p, email, code = '123456') => { await datos(p); await p.fill('[data-c=email]', email); await p.click('[data-a=cloudSend]'); await p.waitForTimeout(300); await p.fill('[data-c=code]', code); await p.click('[data-a=cloudVerify]'); await p.waitForTimeout(400); if (code === '123456') await settle(p); };
 const toastTxt = p => p.textContent('#toast');
 // Lee una base concreta: null = la activa (según te.profile), 'guest' = sin cuenta, o un id de cuenta.
-const dbOf = (p, who = null) => p.evaluate(async who => { const E = await import('./engine.js'); const prof = who === 'guest' ? null : who || JSON.parse(localStorage.getItem('te.profile') || 'null'); const name = prof ? 'training-engine.u.' + prof : 'training-engine'; const evs = await new Promise(res => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('events', { keyPath: 'seq' }); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }); const st = E.replay(evs); return { counts: E.stateCounts(st), plans: JSON.stringify([st.templates, st.weekPlans, st.customEx]), name }; }, who);
+const dbOf = (p, who = null) => p.evaluate(async who => { const E = await import('./engine.js'); const prof = who === 'guest' ? null : who || JSON.parse(localStorage.getItem('te.profile') || 'null'); const g = JSON.parse(localStorage.getItem('te.guestGen') || '0'); const name = prof ? 'training-engine.u.' + prof : who === 'guest' ? 'training-engine' : g ? 'training-engine.g' + g : 'training-engine'; const evs = await new Promise(res => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('events', { keyPath: 'seq' }); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }); const st = E.replay(evs); return { counts: E.stateCounts(st), plans: JSON.stringify([st.templates, st.weekPlans, st.customEx]), name }; }, who);
 const counts = async (p, who) => (await dbOf(p, who)).counts;
 const settle = p => p.waitForLoadState('load').then(() => p.waitForTimeout(900));
 
@@ -81,11 +81,17 @@ R.subidaSinFotosNiUserId = rows.every(r => r.photos === false && r.payload.event
 await logout(p1);
 R.cerrarVuelveSinCuenta = await p1.evaluate(() => localStorage.getItem('te.profile') === null && !localStorage.getItem('te.cloud'));
 R.cerrarConservaDatosDeA = (await counts(p1, 'u1')).series === 1;
+R.sinCuentaLimpioTrasCopiar = (await counts(p1)).series === 0 && !/Pull nube/.test((await dbOf(p1)).plans);
+R.originalArchivadoIntacto = JSON.stringify(await dbOf(p1, 'guest')) === JSON.stringify(guestBefore);
 
 // ---------- Mismo teléfono, cuenta B: empieza vacía y no ve nada de A ----------
 await login(p1, 'b@example.com');
-R.bOfreceCopiarSinCuenta = await p1.isVisible('#sheet [data-a=migrateSkip]');
-await p1.click('#sheet [data-a=migrateSkip]'); await p1.waitForTimeout(300);
+R.bNoRecibeOfertaDeDatosDeA = !(await p1.isVisible('#sheet [data-a=migrateCopy]'));
+// Aunque se fuerce el aviso, copiar datos que ya son de A se rechaza.
+await p1.evaluate(() => localStorage.setItem('te.u.u2.migrate', JSON.stringify({ from: 'training-engine', events: 9 })));
+await p1.reload(); await settle(p1);
+if (await p1.isVisible('#sheet [data-a=migrateCopy]')) { await p1.click('#sheet [data-a=migrateCopy]'); await p1.waitForTimeout(500); }
+R.bForzadoRechazado = (await counts(p1)).series === 0;
 const bState = await dbOf(p1);
 R.bEmpiezaVacia = bState.counts.series === 0 && !/Pull nube/.test(bState.plans) && bState.name === 'training-engine.u.u2';
 R.bNoVeRutinaDeA = !/Pull nube/.test(await visibleSeries(p1));

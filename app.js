@@ -9,15 +9,22 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
 // Cada cuenta tiene su propia base y sus propias claves; cerrar sesión vuelve a "sin cuenta".
 const PROFILE_KEY = 'te.profile';
 const validProfile = v => typeof v === 'string' && /^[0-9a-zA-Z_-]{1,64}$/.test(v) ? v : null;
-const profileDbName = id => id ? 'training-engine.u.' + id : 'training-engine';
-const lsPrefix = id => id ? 'te.u.' + id + '.' : 'te.';
+// Sin cuenta tiene "generaciones": cuando sus datos se copian a una cuenta, quedan de esa cuenta
+// (la base original se conserva intacta, archivada) y "sin cuenta" sigue en una base nueva y vacía.
+const GUEST_KEY = 'te.guestGen', CLAIMS_KEY = 'te.claims';
+const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
+const guestGen = () => { const n = readJSON(GUEST_KEY, 0); return Number.isInteger(n) && n > 0 ? n : 0; };
+const guestDbName = g => g ? 'training-engine.g' + g : 'training-engine';
+const profileDbName = id => id ? 'training-engine.u.' + id : guestDbName(guestGen());
+const lsPrefix = id => id ? 'te.u.' + id + '.' : guestGen() ? 'te.g' + guestGen() + '.' : 'te.';
+const readClaims = () => { const c = readJSON(CLAIMS_KEY, {}); return c && typeof c === 'object' ? c : {}; };
 let PROFILE = null;
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -122,12 +129,15 @@ const hasTraining = evs => evs.some(e => !['INIT', 'PREF', 'BACKUP'].includes(e.
 async function enterAccount(userId) {
   const id = validProfile(userId); if (!id) throw new Error('Cuenta inválida');
   if (id === PROFILE) return false;
-  const [mine, guest] = await Promise.all([countEvents(profileDbName(id)), countEvents(profileDbName(null))]);
+  const src = profileDbName(null);
+  const [mine, guest] = await Promise.all([countEvents(profileDbName(id)), countEvents(src)]);
   writeProfile(id);
-  if (!hasTraining(mine) && hasTraining(guest)) try { localStorage.setItem(lsPrefix(id) + 'migrate', JSON.stringify({ from: 'guest', events: guest.length })); } catch {}
+  // Solo se ofrecen datos sin cuenta que no pertenezcan ya a otra cuenta.
+  if (!hasTraining(mine) && hasTraining(guest) && !readClaims()[src]) try { localStorage.setItem(lsPrefix(id) + 'migrate', JSON.stringify({ from: src, events: guest.length })); } catch {}
   hideAndReload(); return true;
 }
-function hideAndReload() { const a = $('#app'); if (a) a.innerHTML = ''; ST = E.replay([]); EVENTS = []; location.reload(); }
+function hideNow() { const a = $('#app'); if (a) a.innerHTML = ''; ST = E.replay([]); EVENTS = []; }
+function hideAndReload() { hideNow(); location.reload(); }
 async function boot() {
   // Vuelta del inicio con Google (PKCE). Sale de la dirección siempre, sea válida o no.
   if (CLOUD.configured && (new URLSearchParams(location.search).has('code') || location.hash.includes('access_token='))) {
@@ -138,7 +148,8 @@ async function boot() {
   const want = readProfile(), sess = CLOUD.session?.();
   PROFILE = want && sess?.user_id === want ? want : null;
   if (want && !PROFILE) writeProfile(null);
-  window.addEventListener('storage', e => { if (e.key === PROFILE_KEY && readProfile() !== PROFILE) hideAndReload(); });
+  const bootGuest = guestGen();
+  window.addEventListener('storage', e => { if ((e.key === PROFILE_KEY && readProfile() !== PROFILE) || (e.key === GUEST_KEY && !PROFILE && guestGen() !== bootGuest)) hideAndReload(); });
   try { db = await openDB(); } catch (e) { $('#app').innerHTML = `<div class="card">No se pudo abrir el almacenamiento del teléfono: ${esc(e.message)}</div>`; return; }
   EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
   if (!EVENTS.length) await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
@@ -470,7 +481,8 @@ function sessionItems(open) {
   // Una sesión ya iniciada conserva los slots originales. El slot de gemelos añadido es estable.
   const calfPlan=day?.pool.find(it=>it.ex==='gemelos');
   const actualEx=it=>sets.filter(s=>s.slot===it.slot).at(-1)?.exId || LS.get('draftSlots')?.[open.id+'/'+it.slot] || it.ex;
-  if(calfPlan && !all.some(it=>actualEx(it)==='gemelos')) all.push({...calfPlan,slot:'xcalf',sets:open.deload?Math.ceil(calfPlan.sets/2):calfPlan.sets});
+  // Una versión propia (templateId) que quitó gemelos se respeta; las sesiones de Cayo de siempre los suman.
+  if(calfPlan && !open.templateId && !all.some(it=>actualEx(it)==='gemelos')) all.push({...calfPlan,slot:'xcalf',sets:open.deload?Math.ceil(calfPlan.sets/2):calfPlan.sets});
   if(calfPlan) for(const it of all) if(it.slot==='xcalf' && it.ex==='gemelos') Object.assign(it,calfPlan,{slot:'xcalf',free:false,sets:open.deload?Math.ceil(calfPlan.sets/2):calfPlan.sets});
   return { day, items: E.orderedSessionItems(all,open.layout), sets };
 }
@@ -484,7 +496,7 @@ function partnerOf(open,slot) {
   const calf=items.find(it=>eligible(it)&&slotExercise(open,it,sets)==='gemelos');
   // Prensa y gemelos se agrupan automáticamente; sin prensa, gemelos siguen siendo independientes.
   const press=items.find(it=>eligible(it)&&isPress(slotExercise(open,it,sets)));
-  if(calf&&press&&E.refDay(open.dayId)?.focus.gemelos) pairs.push({a:press.slot,b:calf.slot});
+  if(calf&&press&&(E.refDay(open.dayId)?.focus.gemelos||R.LEG_SPLITS.includes(open.split))) pairs.push({a:press.slot,b:calf.slot});
   const p=pairs.find(x=>x.a===slot||x.b===slot);
   const other=p?(p.a===slot?p.b:p.a):null;
   return other&&!isOmitted(open,slot)&&!isOmitted(open,other)?other:null;
@@ -1039,7 +1051,7 @@ function cloudCard() {
 function sheetMigrate() {
   const n = UI.sdraft?.events || 0;
   return `<h2>¿Copiar tus datos a esta cuenta?</h2><p class="sub">En este teléfono hay ${n} registros de entrenamiento usados sin cuenta. Esta cuenta está vacía.</p>
-  <p class="sub">Copiar los duplica en la cuenta: el original sin cuenta queda intacto y vuelve a verse si cerrás sesión.</p>
+  <p class="sub">Si los copiás, pasan a ser de esta cuenta: al cerrar sesión, FORZA sin cuenta empieza vacío y esos datos no se pueden copiar a otra cuenta. Nada se borra: el original queda guardado en el teléfono.</p>
   <button class="btn primary block" data-a="migrateCopy">Copiar a mi cuenta</button><button class="btn ghost block" style="margin-top:8px" data-a="migrateSkip">Empezar la cuenta vacía</button>`;
 }
 const cloudErr = e => toast(navigator.onLine === false ? 'Sin conexión: tus datos siguen en el teléfono' : (e.message || 'Error de la nube'));
@@ -1811,7 +1823,8 @@ const A = {
     if (!R.itemsFromSession(r.final).length) return toast('No hay ejercicios para guardar');
     UI.deciding = true; el.disabled = true;
     try {
-      const now = new Date().toISOString(), items = R.itemsFromSession(r.final);
+      const now = new Date().toISOString(), refDay = E.refDay(se.dayId);
+      const items = R.itemsFromSession(r.final, { deload: !!se.deload, refItem: ex => refDay ? [...refDay.anchors, ...refDay.pool].find(x => x.ex === ex) || null : null });
       let tid, label;
       if (se.templateId && ST.templates[se.templateId] && !ST.templates[se.templateId].baseDayId) {
         const t = ST.templates[se.templateId]; tid = t.id; label = `«${t.name}» actualizada (versión ${(t.version || 1) + 1}). Las sesiones anteriores no cambian`;
@@ -1911,16 +1924,25 @@ const A = {
   cloudVerify: async () => { const code = ($('[data-c=code]')?.value || '').trim(); try { const s = await CLOUD.verifyCode(UI.cloud.email, code); UI.cloud = {}; if (!(await enterAccount(s.user_id))) { render(); toast('Sesión iniciada'); } } catch (e) { cloudErr(e); } },
   cloudGoogle: async () => { try { location.href = await CLOUD.googleUrl(location.origin + location.pathname); } catch (e) { cloudErr(e); } },
   // Cerrar sesión oculta los datos de la cuenta enseguida y vuelve a "sin cuenta". No borra nada.
-  cloudOut: async el => { if (!armed(el, 'Tocá otra vez para cerrar sesión. Tus datos de esta cuenta quedan guardados en el teléfono')) return; writeProfile(null); await CLOUD.signOut(); hideAndReload(); },
+  // Los datos de la cuenta se ocultan antes de hablar con la nube: una red lenta no los deja a la vista.
+  cloudOut: async el => { if (!armed(el, 'Tocá otra vez para cerrar sesión. Tus datos de esta cuenta quedan guardados en el teléfono')) return; writeProfile(null); hideNow(); await Promise.race([CLOUD.signOut(), new Promise(r => setTimeout(r, 2500))]); location.reload(); },
   cloudList: async () => { try { UI.cloud = { ...UI.cloud, list: await CLOUD.list(PROFILE || '-') }; render(); } catch (e) { cloudErr(e); } },
+  // Copiar los datos sin cuenta: 1) quedan asignados a esta cuenta y "sin cuenta" pasa a una base nueva
+  // (no se borra ni se sobrescribe nada); 2) se copian. Si se corta entre 1 y 2, el aviso sigue y se reintenta.
   migrateCopy: async () => {
     const info = LS.get('migrate'); if (!PROFILE || !info) return closeSheet();
+    const src = typeof info.from === 'string' && info.from.startsWith('training-engine') && !info.from.startsWith('training-engine.u.') ? info.from : 'training-engine';
     try {
-      const guest = (await countEvents(profileDbName(null))).sort((a, b) => a.seq - b.seq);
+      const claims = readClaims();
+      if (claims[src] && claims[src] !== PROFILE) { LS.set('migrate', null); closeSheet(); throw new Error('Esos datos ya se copiaron a otra cuenta: no se pueden copiar a esta'); }
+      if (src === profileDbName(null)) { localStorage.setItem(CLAIMS_KEY, JSON.stringify({ ...claims, [src]: PROFILE })); localStorage.setItem(GUEST_KEY, JSON.stringify(guestGen() + 1)); }
+      const guest = (await countEvents(src)).sort((a, b) => a.seq - b.seq);
+      const have = new Set(EVENTS.map(e => e.id));
+      if (guest.length && guest.every(e => have.has(e.id))) { LS.set('migrate', null); closeSheet(); render(); return toast('Tus datos ya estaban copiados en esta cuenta'); }
       if (!E.verifyBackup(guest).ok) throw new Error('Los datos sin cuenta no pasaron la verificación; no se copió nada');
       if (hasTraining(EVENTS)) throw new Error('Esta cuenta ya tiene entrenamientos; no se mezclan. Usá Respaldo para combinarlos a mano');
       await replaceAll(guest); LS.set('migrate', null); closeSheet(); render();
-      toast(`Copiados ${guest.length} registros a tu cuenta. Los datos sin cuenta siguen intactos`);
+      toast(`Copiados ${guest.length} registros a tu cuenta. Sin cuenta empieza vacío; el original queda guardado en el teléfono`);
     } catch (e) { toast(e.message || 'No se pudo copiar'); }
   },
   migrateSkip: () => { LS.set('migrate', null); closeSheet(); toast('La cuenta empieza vacía. Los datos sin cuenta siguen en el teléfono'); },
