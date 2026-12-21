@@ -11,11 +11,14 @@ const cache = {
   },
   async match(url) { return saved.has(url) ? url : undefined; }
 };
-vm.runInNewContext(readFileSync(new URL('./sw.js',import.meta.url),'utf8'), {
+const src = readFileSync(new URL('./sw.js',import.meta.url),'utf8');
+// La caché vigente se lee de sw.js: la prueba no se rompe al subir la versión.
+const current = src.match(/const C = '(training-engine-v\d+)'/)[1];
+vm.runInNewContext(src, {
   URL,Request,Response,
   self:{registration:{scope},clients:{claim(){}},skipWaiting(){activated=true},
     addEventListener(name,fn){handlers[name]=fn}},
-  caches:{open:async()=>cache,keys:async()=>['training-engine-v5','otra-app-v1','training-engine-v9'],
+  caches:{open:async()=>cache,keys:async()=>['training-engine-v5','otra-app-v1',current],
     delete:async k=>deleted.push(k)},
   fetch:async()=>{throw Error('offline')}
 });

@@ -406,7 +406,7 @@ export function weekStart(s) { const d = parseYmd(s); const wd = (d.getDay() + 6
 // ---------- replay ----------
 export function replay(events) {
   const st = {
-    settings: { ...DEFAULT_SETTINGS }, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
+    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
@@ -417,6 +417,7 @@ export function replay(events) {
     switch (ev.type) {
       case 'INIT': Object.assign(st.settings, p.settings || {}); break;
       case 'SETTINGS': Object.assign(st.settings, p); break;
+      case 'PREF': Object.assign(st.prefs, p); break;
       case 'EX_PREF': st.exPrefs[p.exId] = { ...(st.exPrefs[p.exId] || {}), ...p }; delete st.exPrefs[p.exId].exId; break;
       case 'EXERCISE': st.customEx[p.id] = p; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
@@ -795,7 +796,27 @@ export function goalProgress(state, exId) {
 
 // ---------- integridad, CSV y verificación de respaldo (0.5.0) ----------
 export function stateCounts(state) {
-  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length };
+  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length,
+    preferencias: Object.keys(state.prefs || {}).filter(k => !k.startsWith('_')).length, ajustesEjercicio: Object.keys(state.exPrefs || {}).length, gimnasios: (state.settings.gyms || []).length };
+}
+// 0.6.1: las preferencias de 0.6.0 vivían solo en localStorage (te.forza), fuera del respaldo.
+// Devuelve los eventos que las pasan al registro. Idempotente: solo copia claves que el registro no tiene,
+// y los descansos por ejercicio (rests → EX_PREF.rest) una única vez, sin pisar un descanso explícito.
+export function prefsMigration(state, ls) {
+  const src = ls && typeof ls === 'object' ? ls : {};
+  const { rests, ...rest } = src;
+  const have = state.prefs || {};
+  const patch = Object.fromEntries(Object.entries(rest).filter(([k, v]) => !k.startsWith('_') && have[k] === undefined && v !== undefined));
+  const first = !have._migratedLS;
+  const out = [];
+  if (first || Object.keys(patch).length) out.push(['PREF', { ...patch, ...(first ? { _migratedLS: true } : {}) }]);
+  if (first) for (const [exId, sec] of Object.entries(rests || {})) {
+    const v = Number(sec);
+    if (!(v >= 15 && v <= 900)) continue;
+    if (state.exPrefs?.[exId]?.rest != null) continue;
+    out.push(['EX_PREF', { exId, rest: v }]);
+  }
+  return out;
 }
 // Revisa un respaldo en una base temporal (replay en memoria) antes de reemplazar nada.
 export function verifyBackup(events) {

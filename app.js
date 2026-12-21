@@ -4,7 +4,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.6.1';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -83,6 +83,8 @@ async function boot() {
   EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
   if (!EVENTS.length) await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
   ST = E.replay(EVENTS);
+  await migratePrefs();
+  if (ST.prefs.theme && ST.prefs.theme !== LS.get('theme')) { LS.set('theme', ST.prefs.theme); document.documentElement.dataset.theme = ST.prefs.theme; }
   try { navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // Recuperar sesión, temporizador y borrador al reabrir.
@@ -456,7 +458,7 @@ function saveDraft() {
   LS.set('draftSlots',{...LS.get('draftSlots'),[d.sessionId+'/'+d.slot]:d.exId});
   LS.set('draft',d);
 }
-function restFor(exId, it) { if(prefs().rests?.[exId]) return prefs().rests[exId]; const x = E.exInfo(ST, exId); return x.rest || it?.rest || (x.kind === 'comp' ? ST.settings.restComp : ST.settings.restIso); }
+function restFor(exId, it) { const x = E.exInfo(ST, exId); return x.rest || it?.rest || (x.kind === 'comp' ? ST.settings.restComp : ST.settings.restIso); }
 function logCtx() {
   const d = UI.draft; const { open, items, it } = findItem(d.slot);
   const ex = E.exInfo(ST, d.exId);
@@ -729,8 +731,10 @@ function sheetExport() {
 }
 function sheetConfirmImport() {
   const v = UI.sdraft.verify, cur = E.stateCounts(ST);
+  const fewer = v.counts && cur.series > (v.counts.series || 0);
   const rows = Object.keys(cur).map(k => `<tr><td>${k}</td><td class="num">${cur[k]}</td><td class="num"><b>${v.counts?.[k] ?? '–'}</b></td></tr>`).join('');
   return `${sheetHead('Revisar respaldo')}${v.ok ? `<p>El respaldo se reconstruyó bien en una base temporal (${v.events} eventos). Si lo restaurás, <b>reemplaza todo</b> lo de este teléfono.</p>` : `<p class="err">${esc(v.errors.join('. '))}</p>`}
+    ${fewer ? `<p class="err">El respaldo tiene menos series (${v.counts.series}) que este teléfono (${cur.series}). Guardá lo actual antes de reemplazar.</p>` : ''}
     <table class="t"><tr><th></th><th>Ahora</th><th>Respaldo</th></tr>${rows}</table>
     ${v.ok ? `<button class="btn block" style="margin-top:10px" data-a="export" data-v="full">Primero guardar lo actual</button><button class="btn primary block" style="margin-top:8px" data-a="doImport">Reemplazar por el respaldo</button>` : ''}<button class="btn block ghost" style="margin-top:8px" data-a="closeSheet">Cancelar</button>`;
 }
@@ -1004,8 +1008,17 @@ function nextLabelAfter(open, slot, exId) {
 }
 function goLog(slot, exId) { UI.tab="hoy"; initDraft(slot, exId); UI.slot = slot; UI.screen = 'log'; UI.needRir = false; UI.moreOpen = false; window.scrollTo(0, 0); render(); }
 
-const prefs=()=>LS.get('forza')||{};
-const savePref=patch=>LS.set('forza',{...prefs(),...patch});
+// 0.6.1: las preferencias viven en el registro de eventos (PREF) y entran al respaldo.
+// te.forza queda como copia espejo para arrancar y para volver a 0.6.0 sin perder ajustes.
+const prefs=()=>{ const { rests, ...ls } = LS.get('forza') || {}; return { ...ls, ...(ST?.prefs || {}) }; };
+const savePref=patch=>{ LS.set('forza',{...(LS.get('forza')||{}),...patch}); return emit('PREF',patch,{silent:true}); };
+async function migratePrefs(){
+  const ls=LS.get('forza'); const evs=E.prefsMigration(ST, ls); if(!evs.length) return;
+  try { await emitMany(evs,{silent:true}); } catch { return; }
+  // Copia intacta del original antes de quitarle los descansos ya migrados.
+  if(ls && !LS.get('forza.bak061')) LS.set('forza.bak061', ls);
+  if(ls?.rests && ST.prefs._migratedLS){ const { rests, ...keep } = ls; LS.set('forza', keep); }
+}
 function optionsView(profile){
   const p=prefs();
   if(profile) return `<section class="card"><h2>Perfil local</h2>
@@ -1016,8 +1029,8 @@ function optionsView(profile){
   <button class="btn" data-a="ajTab" data-v="equipo">Mi gimnasio</button></section>`;
   const switches = items=>items.map(([key,title])=>`<label class="pref">${title}<input type="checkbox" data-a="switchPref" data-v="${key}" ${p[key]?'checked':''}></label>`).join('');
   return `<section class="card"><h3>Entrenamiento</h3>${switches([['simple','Registro compacto'],['silent','Silenciar el descanso'],['noVibration','Desactivar vibración'],['sleep','Permitir bloqueo de pantalla'],['still','Reducir animaciones']])}
-  <p class="tiny">El sonido, la vibración y la pantalla activa dependen del dispositivo. Los ajustes de 15 s se recuerdan por ejercicio.</p>
-  <button class="btn" data-a="resetTimes">Restablecer ajustes de 15 s</button></section>
+  <p class="tiny">El sonido, la vibración y la pantalla activa dependen del dispositivo. ±15 s cambia solo el descanso en curso; el descanso por defecto de cada ejercicio se elige en el registro, en Más opciones.</p>
+  <button class="btn" data-a="resetTimes">Restablecer descansos por ejercicio</button></section>
   <section class="card"><h3>Personalizar Hoy</h3>${switches([['hideWeek','Ocultar resumen semanal'],['hideSwim','Ocultar natación'],['hideRecovery','Ocultar recuperación'],['hideRecords','Ocultar récords']])}</section>`;
 }
 function calendar(){
@@ -1090,14 +1103,14 @@ function finishCard(id){
 }
 
 const A = {
-  guideSeen:()=>{savePref({guideSeen:true});render();},
+  guideSeen:async()=>{await savePref({guideSeen:true});render();},
   calendarDay: el=>{UI.calendarDate=el.dataset.v;render();},
   monthStep: el=>{const first=(UI.month||today()).slice(0,7)+'-01';UI.month=E.addDays(first,+el.dataset.v>0?32:-1);UI.calendarDate=null;render();},
   viewDay: el=>openSheet('session',{id:el.dataset.v}),
   compareMode: el=>{UI.compare=el.value;render();},
-  resetTimes: ()=>{savePref({rests:{}});toast('Ajustes restablecidos');},
-  switchPref: el=>{
-    savePref({[el.dataset.v]:el.checked});
+  resetTimes: async()=>{ const ids=Object.keys(ST.exPrefs).filter(id=>ST.exPrefs[id].rest!=null); if(ids.length) await emitMany(ids.map(exId=>['EX_PREF',{exId,rest:null}]),{silent:true}); toast('Descansos restablecidos');},
+  switchPref: async el=>{
+    await savePref({[el.dataset.v]:el.checked});
     if(el.dataset.v==='sleep'){if(el.checked)lock?.release().catch(()=>{});else keepAwake();}
     render();
   },
@@ -1195,13 +1208,14 @@ const A = {
     const total=Math.max(15,Math.min(900,TM.total+delta));
     TM.end=Math.max(Date.now(),TM.end)+(total-TM.total)*1000;
     TM.total=total;
-    if(TM.exId) savePref({rests:{...prefs().rests,[TM.exId]:total}}); if (TM.end > Date.now()) TM.done = false; persistTimer(); tick(); },
+    // ±15 s afecta solo al descanso en curso: no cambia el valor por defecto del ejercicio.
+    if (TM.end > Date.now()) TM.done = false; persistTimer(); tick(); },
   tSkip: () => { readDraftInputs(); const wasFull = TM.mode === 'full'; stopTimer(); $('#full').className = ''; if (UI.draft && UI.screen !== 'log' && !wasFull) { /* desde la barra flotante */ } render(); },
   tFull: () => { readDraftInputs(); TM.mode = 'full'; persistTimer(); $('#full').className = ''; tick(); },
   tMin: () => { TM.mode = 'panel'; persistTimer(); $('#full').className = ''; render(); },
   tFloat: () => { readDraftInputs(); TM.mode = 'float'; persistTimer(); $('#full').className = ''; render(); },
   tOpen: () => { TM.mode = 'panel'; persistTimer(); if (UI.draft?.slot !== TM.slot) goLog(TM.slot); else { UI.tab = 'hoy'; UI.screen = 'log'; UI.slot = TM.slot; render(); } window.scrollTo(0, 0); },
-  restSet: async el => { readDraftInputs(); savePref({rests:{...prefs().rests,[UI.draft.exId]:+el.dataset.v}}); await emit('EX_PREF', { exId: UI.draft.exId, rest: +el.dataset.v }); },
+  restSet: async el => { readDraftInputs(); await emit('EX_PREF', { exId: UI.draft.exId, rest: +el.dataset.v }); },
   super: async el => { readDraftInputs(); const o = E.openSession(ST); await emit('SUPERSET', { sessionId: o.id, a: UI.draft.slot, b: el.dataset.v }); toast('Superserie armada'); },
   unsuper: async el => { readDraftInputs(); const o = E.openSession(ST); await emit('SUPERSET', { sessionId: o.id, a: UI.draft.slot, b: el.dataset.v, off: true }); },
   exNote: el => emit('EX_PREF', { exId: el.dataset.v, note: el.value }, { silent: true }),
@@ -1300,7 +1314,7 @@ const A = {
   priority: el => { const p = new Set(ST.settings.priorities || []); p.has(el.dataset.v) ? p.delete(el.dataset.v) : p.add(el.dataset.v); setSettings({ priorities: [...p] }); },
   minutes: el => setSettings({ sessionMinutes: +el.dataset.v }),
   restDef: el => setSettings({ [el.dataset.v]: +el.value }),
-  theme: el => { LS.set('theme', el.dataset.v); document.documentElement.dataset.theme = el.dataset.v; render(); },
+  theme: async el => { LS.set('theme', el.dataset.v); document.documentElement.dataset.theme = el.dataset.v; await savePref({ theme: el.dataset.v }); render(); },
   ajTab: el => { UI.ajustes = el.dataset.v; render(); },
   gymSheet: () => openSheet('gymPick', {}),
   gymActive: async el => { if (E.openSession(ST)?.gymId && E.openSession(ST).gymId !== el.dataset.v) return toast('Terminá la sesión antes de cambiar de gimnasio'); const was = UI.sheet; await setSettings({ activeGym: el.dataset.v }); if (was === 'gymPick') closeSheet(); toast('Gimnasio: ' + E.activeGym(ST).name); },
@@ -1335,7 +1349,9 @@ const A = {
   importBackup: async el => { try { const evs = E.parseBackup(await readFile(el)); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e.message || 'Archivo inválido'); } finally { el.value = ''; } },
   doImport: async () => {
     const ev = UI.sdraft?.events, expect = UI.sdraft?.verify?.counts; closeSheet(); if (!ev) return;
-    await replaceAll(ev); UI.screen = null; UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); stopTimer(); render();
+    try { await replaceAll(ev); } catch { EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq); ST = E.replay(EVENTS); render(); return toast('No se importó nada: tus datos siguen como estaban', 'pr'); }
+    await migratePrefs(); if (ST.prefs.theme) { LS.set('theme', ST.prefs.theme); document.documentElement.dataset.theme = ST.prefs.theme; }
+    UI.screen = null; UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); stopTimer(); render();
     const got = E.stateCounts(ST);
     toast(JSON.stringify(got) === JSON.stringify(expect) ? 'Respaldo restaurado y verificado' : 'Restaurado, pero los recuentos no coinciden: revisá', JSON.stringify(got) === JSON.stringify(expect) ? '' : 'pr');
   },

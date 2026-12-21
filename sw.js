@@ -1,5 +1,5 @@
 // Cada versión instala una copia completa antes de retirar la anterior.
-const C = 'training-engine-v9';
+const C = 'training-engine-v10';
 const shell = [
   'index.html', 'app.js', 'engine.js', 'body.js','mobile.js','atlas.webp', 'charts.js', 'manifest.webmanifest',
   'fonts/chakra-petch-latin-600-normal.woff2', 'fonts/chakra-petch-latin-700-normal.woff2',
