@@ -313,8 +313,9 @@ function vHoy() {
     const wp = R.planForDate(ST, t);
     if (wp?.split) h += `<div class="card tight"><div class="kicker">Tu plan · ${esc(wp.plan.name)}</div><div class="row between"><b>Hoy toca ${esc(R.SPLITS[wp.split].name)}</b><button class="btn small primary" data-a="prepOpen" data-v="${wp.split}">Preparar</button></div></div>`;
     else if (wp?.rest) h += `<div class="card tight"><div class="kicker">Tu plan · ${esc(wp.plan.name)}</div><span class="sub">Hoy es descanso. Próximo: ${R.DOW[wp.next.dow]} · ${esc(R.SPLITS[wp.next.split].name)}</span></div>`;
-    h += `<div class="row" style="gap:8px;margin:8px 0"><button class="btn grow" data-a="prepOpen">Preparar entrenamiento</button><button class="btn grow" data-a="libOpen">Ejercicios</button></div>`;
   }
+  // Accesos siempre visibles: la biblioteca también se consulta con una sesión en curso.
+  h += `<div class="row" style="gap:8px;margin:8px 0"><button class="btn grow" data-a="prepOpen">Preparar entrenamiento</button><button class="btn grow" data-a="libOpen">Ejercicios</button></div>`;
   // 1-2. mapa muscular (días desde el último entrenamiento) + recuperación estimada
   h += mapCard();
   if (!ST.sets.length && !prefs().guideSeen) h+=`<section class="card"><h3>Tu primera serie</h3><p>Elegí un ejercicio, anotá el peso y las repeticiones. En RIR marcá cuántas repeticiones más podrías haber hecho. Al guardar empieza el descanso.</p><button class="btn small" data-a="guideSeen">Entendido</button></section>`;
