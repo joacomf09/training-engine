@@ -4,7 +4,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.6.3';
+export const APP_VERSION = '0.6.4';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -392,10 +392,28 @@ function sessionItems(open) {
   const extra = [...new Set(sets.filter(s => s.slot?.startsWith('x')).map(s => s.slot))].map(slot => ({ ex: sets.find(s => s.slot === slot).exId, slot, free: true, sets: 3, lo: 8, hi: 12, rir: 1 }));
   const all = [...items, ...extra];
   for (const x of open.layout?.extras || []) if (!all.some(it=>it.slot===x.slot)) all.push({...x,free:true,sets:3,lo:8,hi:12,rir:1});
+  // Una sesión ya iniciada conserva los slots originales. El slot de gemelos añadido es estable.
+  const calfPlan=day?.pool.find(it=>it.ex==='gemelos');
+  const actualEx=it=>sets.filter(s=>s.slot===it.slot).at(-1)?.exId || LS.get('draftSlots')?.[open.id+'/'+it.slot] || it.ex;
+  if(calfPlan && !all.some(it=>actualEx(it)==='gemelos')) all.push({...calfPlan,slot:'xcalf',sets:open.deload?Math.ceil(calfPlan.sets/2):calfPlan.sets});
+  if(calfPlan) for(const it of all) if(it.slot==='xcalf' && it.ex==='gemelos') Object.assign(it,calfPlan,{slot:'xcalf',free:false,sets:open.deload?Math.ceil(calfPlan.sets/2):calfPlan.sets});
   return { day, items: E.orderedSessionItems(all,open.layout), sets };
 }
 const isOmitted = (open, slot) => (open.layout?.omitted || []).includes(slot);
-const partnerOf = (open, slot) => { const p = (open.supersets || []).find(x => x.a === slot || x.b === slot); const other = p ? (p.a === slot ? p.b : p.a) : null; return other && !isOmitted(open,slot) && !isOmitted(open,other) ? other : null; };
+const isPress = id => ['prensa','prensa_1p'].includes(id);
+function slotExercise(open,it,sets) {return (UI.draft?.sessionId===open.id && UI.draft.slot===it.slot ? UI.draft.exId : null) || sets.filter(s=>s.slot===it.slot).at(-1)?.exId || LS.get('draftSlots')?.[open.id+'/'+it.slot] || it.ex;}
+function partnerOf(open,slot) {
+  const {items,sets}=sessionItems(open);
+  const pairs=[...(open.supersets||[])];
+  const eligible=it=>!isOmitted(open,it.slot) && !(open.supersetTouched||[]).includes(it.slot) && !pairs.some(p=>p.a===it.slot||p.b===it.slot);
+  const calf=items.find(it=>eligible(it)&&slotExercise(open,it,sets)==='gemelos');
+  // Prensa y gemelos se agrupan automáticamente; sin prensa, gemelos siguen siendo independientes.
+  const press=items.find(it=>eligible(it)&&isPress(slotExercise(open,it,sets)));
+  if(calf&&press&&E.refDay(open.dayId)?.focus.gemelos) pairs.push({a:press.slot,b:calf.slot});
+  const p=pairs.find(x=>x.a===slot||x.b===slot);
+  const other=p?(p.a===slot?p.b:p.a):null;
+  return other&&!isOmitted(open,slot)&&!isOmitted(open,other)?other:null;
+}
 function sessionUnits(open, items) {
   const out=[], seen=new Set();
   for (const it of items) {
@@ -536,6 +554,33 @@ function logCtx() {
   return { d, open, items, it, ex, done, work, sug, intra };
 }
 // Qué tarjeta va en lima: con ajuste entre series activo, ninguna; si no, el dato que cambia respecto de la sesión anterior.
+function calfDraft(c) {
+  const {d,open,items}=c;
+  if(d.warmup||d.exId==='gemelos') return null;
+  const slot=partnerOf(open,d.slot), it=items.find(i=>i.slot===slot);
+  const sets=E.sessionSets(ST,open.id);
+  if(!it||slotExercise(open,it,sets)!=='gemelos')return null;
+  const done=sets.filter(s=>s.slot===slot&&!s.warmup);
+  if(done.length >= (it.sets||3) || done.length>c.work.length)return null;
+  const ex=E.exInfo(ST,'gemelos'), context=E.currentKey(ST,'gemelos');
+  const linkable=isPress(d.exId)&&ex.unit===c.ex.unit;
+  if(d.calf?.slot!==slot||d.calf.context!==context) {
+    const last=done.filter(s=>E.setKey(ST,s)===context).at(-1);
+    const sug=E.suggestion(ST,'gemelos',it,{excludeSession:open.id});
+    d.calf={slot,exId:'gemelos',context,setId:'T'+uid(),load:last?.load??sug.load??null,reps:last?.reps??sug.reps??it.lo??15,linked:linkable,rir:null};
+  }
+  if(!linkable)d.calf.linked=false;
+  if(d.calf.linked)d.calf.load=d.load;
+  return {...d.calf,linkable,done:done.length,total:it.sets||3};
+}
+function calfControls(c) {
+  const a=calfDraft(c); if(!a)return '';
+  const ex=E.exInfo(ST,'gemelos');
+  return `<section class="card tight" style="margin-top:12px"><div class="row between"><h3 style="margin:0">Pantorrillas</h3><span class="sub">${a.done}/${a.total} series</span></div>
+    ${a.linkable?`<label class="pref">Mismo peso que la prensa<input type="checkbox" data-a="calfLink" ${a.linked?'checked':''}></label>`:''}
+    <div class="ctl">${[['calfLoad','Carga',a.load,UNIT[ex.unit]],['calfReps','Repeticiones',a.reps,'reps']].map(([key,label,val,unit])=>`<div class="vcard"><label><input data-f="${key}" inputmode="${key==='calfLoad'?'decimal':'numeric'}" value="${val==null?'':f(val)}" placeholder="—" aria-label="Pantorrillas: ${label}" ${key==='calfLoad'&&a.linked?'readonly':''}><span class="u">${esc(unit)}</span></label><div class="pm"><button data-hold="step" data-f="${key}" data-v="-1" ${key==='calfLoad'&&a.linked?'disabled':''} aria-label="Reducir ${label} de pantorrillas">−</button><button data-hold="step" data-f="${key}" data-v="1" ${key==='calfLoad'&&a.linked?'disabled':''} aria-label="Aumentar ${label} de pantorrillas">+</button></div></div>`).join('')}</div>
+    <div class="tiny">Se guarda como una serie independiente de gemelos al guardar la superserie.</div></section>`;
+}
 function focusField(c) {
   if (c.d.warmup || c.open.deload) return null;
   if (c.intra && !c.d.ignoreAdj && c.intra.kind === 'ajuste') return null;
@@ -569,7 +614,7 @@ function vLog() {
   if (sug.painHold) h += `<div class="note adj"><b>Molestias repetidas.</b> ${E.exposures(ST, d.exId).slice(-3).map(x => `${fshort(x.date)}: ${x.sets.filter(s => s.pain).map(s => s.pain).join(', ') || 'sin molestias'}`).join(' · ')}</div>`;
   if (intra && intra.kind === 'ajuste' && !d.ignoreAdj) h += `<div class="note adj"><b>Ajuste entre series.</b> ${esc(intra.why)}<div class="row wrap" style="margin-top:8px">${intra.options.map(o => `<button class="btn small" data-a="useAdj" data-l="${o.load}" data-r="${o.reps}">${esc(o.label)} × ${o.reps}</button>`).join('')}<button class="btn small ghost" data-a="ignoreAdj">Ignorar</button></div></div>`;
   // controles independientes (opción B)
-  h += controls(c, focusField(c));
+  h += controls(c, focusField(c)) + calfControls(c);
 
   // RIR objetivo vs real
   h += `<div class="lbl"><span>RIR real <span class="tiny">(0 = fallo)</span></span><span>Objetivo <b>RIR ${d.warmup ? '—' : it.rir ?? 1}</b></span></div>
@@ -590,7 +635,7 @@ function vLog() {
     <label class="field"><span class="tiny">Meta (carga × reps)</span><input data-a="goal" data-v="${ex.id}" value="${ex.goal ? `${f(ex.goal.load)} x ${ex.goal.reps}` : ''}" placeholder="p. ej. 150 x 8" inputmode="text"></label></div>
     <label class="field"><span class="tiny">Nota fija del ejercicio (asiento, agarre…)</span><textarea data-a="exNote" data-v="${ex.id}">${esc(ex.note || '')}</textarea></label>
   </details>
-  <div class="dock"><button class="btn primary block" data-a="saveSet" ${UI.saving ? 'disabled' : ''}>${UI.saving ? 'Guardando…' : d.warmup ? 'Guardar aproximación' : `Guardar serie ${nSet}`}</button></div>`;
+  <div class="dock">${calfDraft(c)?`<button class="btn primary block" data-a="saveSet" data-v="calf" ${UI.saving?'disabled':''}>Guardar superserie</button><button class="btn ghost block" data-a="saveSet" ${UI.saving?'disabled':''}>Guardar solo ${esc(ex.name)}</button>`:`<button class="btn primary block" data-a="saveSet" ${UI.saving?'disabled':''}>${UI.saving?'Guardando…':d.warmup?'Guardar aproximación':'Guardar serie '+nSet}</button>`}</div>`;
   return h;
 }
 function controls(c, focus) {
@@ -617,7 +662,7 @@ function restPanel(c) {
     <div class="ringrow"><button class="ring" data-a="tFull" aria-label="Ampliar el reloj a pantalla completa">${ringSVG(timerFrac())}<span class="c"><span class="t">${timerText()}</span><span class="l">Descanso</span></span></button>
       <div class="adj"><button data-a="tAdj" data-v="-15" aria-label="Restar 15 segundos">−15 s</button><button data-a="tAdj" data-v="15" aria-label="Sumar 15 segundos">+15 s</button><button data-a="tFloat" style="min-height:44px;font-size:.875rem;font-family:Inter">Minimizar</button></div></div>
     <h3>Prepará la ${d.warmup ? 'aproximación' : `serie ${work.length + 1}`}</h3>
-    ${controls(c, null)}
+    ${controls(c, null)}${calfControls(c)}
     ${last ? `<p class="sub">Última serie <span class="num" style="color:var(--ink);margin:0 8px">${f(last.load)} ${esc(UNIT[ex.unit])} × ${last.reps}</span>${last.rir != null ? `RIR ${last.rir === 4 ? '4+' : last.rir}` : ''}</p>` : ''}
     <button class="btn primary block" style="min-height:56px" data-a="tSkip">${TM.done ? `Registrar ${d.warmup ? 'aproximación' : `serie ${work.length + 1}`}` : 'Terminar descanso'}</button></section>`;
 }
@@ -627,8 +672,11 @@ function readDraftInputs() {
     const k = el.dataset.f;
     if (k === 'load') d.load = num(el.value);
     else if (k === 'reps') d.reps = num(el.value);
+    else if(k==='calfLoad' && d.calf && !d.calf.linked) d.calf.load=num(el.value);
+    else if(k==='calfReps' && d.calf) d.calf.reps=num(el.value);
     else if (k === 'drop') { const dr = d.drops[+el.dataset.i]; if (dr) dr[el.dataset.k] = num(el.value); }
   });
+  if(d.calf?.linked) {d.calf.load=d.load; document.querySelectorAll('#app input[data-f=calfLoad]').forEach(i=>i.value=d.load==null?'':f(d.load));}
   saveDraft();
 }
 // Actualiza los valores sin reconstruir la pantalla (para mantener pulsado − / +).
@@ -638,13 +686,21 @@ function refreshDraftView() {
   document.querySelectorAll('#app input[data-f=reps]').forEach(i => { i.value = d.reps ?? ''; });
   document.querySelectorAll('[data-cur=load]').forEach(i => { i.textContent = f(d.load); });
   document.querySelectorAll('[data-cur=reps]').forEach(i => { i.textContent = d.reps ?? '–'; });
+  if(d.calf){
+    if(d.calf.linked)d.calf.load=d.load;
+    document.querySelectorAll('#app input[data-f=calfLoad]').forEach(i=>i.value=d.calf.load==null?'':f(d.calf.load));
+    document.querySelectorAll('#app input[data-f=calfReps]').forEach(i=>i.value=d.calf.reps??'');
+  }
   const ex = E.exInfo(ST, d.exId), plates = d.load==null ? null : E.platesPerSide(ST, d.exId, d.load);
   document.querySelectorAll('[data-hint=load]').forEach(i => { i.textContent = ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : ''; });
   saveDraft();
 }
 function stepDraft(field, dir) {
   const d = UI.draft; if (!d) return;
-  if (field === 'load') d.load = E.stepLoad(ST, d.exId, d.load || 0, dir); else d.reps = Math.max(0, (d.reps || 0) + dir);
+  if(field==='calfLoad' && d.calf && !d.calf.linked)d.calf.load=E.stepLoad(ST,'gemelos',d.calf.load||0,dir);
+  else if(field==='calfReps' && d.calf)d.calf.reps=Math.max(0,(d.calf.reps||0)+dir);
+  else if(field.startsWith('calf'))return;
+  else if (field === 'load') d.load = E.stepLoad(ST, d.exId, d.load || 0, dir); else d.reps = Math.max(0, (d.reps || 0) + dir);
   refreshDraftView();
 }
 
@@ -1218,7 +1274,8 @@ const A = {
   useAdj: el => { readDraftInputs(); Object.assign(UI.draft, { load: +el.dataset.l, reps: +el.dataset.r, ignoreAdj: true }); saveDraft(); render(); },
   ignoreAdj: () => { readDraftInputs(); UI.draft.ignoreAdj = true; saveDraft(); render(); },
   useAlt: () => { readDraftInputs(); const c = logCtx(); if (c.sug.alt) Object.assign(UI.draft, { load: c.sug.alt.load, reps: c.sug.alt.reps }); saveDraft(); render(); },
-  saveSet: async () => {
+  calfLink: el=>{readDraftInputs();const a=calfDraft(logCtx());if(!a?.linkable)return;UI.draft.calf.linked=el.checked;if(el.checked)UI.draft.calf.load=UI.draft.load;saveDraft();render();},
+  saveSet: async el => {
     if (UI.saving) return; // bloqueo de doble envío
     ensureAudio(); readDraftInputs();
     const d = UI.draft; const open = E.openSession(ST);
@@ -1230,13 +1287,19 @@ const A = {
     }
     if (invalidSet(d)) return toast(invalidSet(d));
     if (d.rir == null && !d.warmup) { UI.needRir = true; render(); return toast('Marcá el RIR real'); }
+    const calf=el?.dataset?.v==='calf'?calfDraft(logCtx()):null;
+    if(el?.dataset?.v==='calf'&&!calf)return toast('Revisá la superserie antes de guardar');
+    if(calf&&invalidSet(calf))return toast('Pantorrillas: '+invalidSet(calf));
     const drops = d.drops.filter(x => x.load != null && x.reps > 0);
     const ex = E.exInfo(ST, d.exId);
     const id = d.setId;
     UI.saving = true; render();
     try {
-      await emit('SET', { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : d.rir, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym }, { silent: true });
-    } catch (e) { UI.saving = false; render(); return toast('No se guardó (almacenamiento). Tus datos siguen en pantalla: reintentá.', '', { a: 'saveSet', label: 'Reintentar' }); }
+      const payload = { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : d.rir, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym };
+      const list=[['SET',payload]];
+      if(calf)list.push(['SET',{id:calf.setId,sessionId:open.id,date:open.date,slot:calf.slot,exId:'gemelos',load:calf.load,reps:calf.reps,rir:null,warmup:false,drops:[],pain:null,unit:E.exInfo(ST,'gemelos').unit,machine:E.machineFor(ST,'gemelos'),gymId:payload.gymId}]);
+      await emitMany(list,{silent:true});
+    } catch (e) { UI.saving = false; render(); return toast('No se guardó (almacenamiento). Tus datos siguen en pantalla: reintentá.', '', { a: 'saveSet', v:calf?'calf':'', label: 'Reintentar' }); }
     UI.saving = false;
     const saved = ST.sets.find(s => s.id === id);
     const prs = saved ? E.prsForSet(ST, saved) : [];
@@ -1244,22 +1307,23 @@ const A = {
     // nuevo borrador para la próxima serie (los valores se conservan)
     Object.assign(d, { setId: 'T' + uid(), drops: [], pain: null, rir: null, ignoreAdj: false });
     if (wasWarm) { d.warmup = false; const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: open.id }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } }
+    if(calf)d.calf.setId='T'+uid();
     saveDraft();
-    const undo = { a: 'undoSet', v: id, label: 'Deshacer' };
-    if (prs.length) toast('★ Récord de ' + prs.map(p => PR_LABEL[p.type]).join(', '), 'pr', undo); else toast('Serie guardada', '', undo);
+    const undo = { a: 'undoSet', v: calf?id+','+calf.setId:id, label: 'Deshacer' };
+    if(calf)toast('Superserie guardada: 2 ejercicios','',undo); else if (prs.length) toast('★ Récord de ' + prs.map(p => PR_LABEL[p.type]).join(', '), 'pr', undo); else toast('Serie guardada', '', undo);
     const partner = partnerOf(open, d.slot);
-    if (partner && !wasWarm) {
+    if (partner && !wasWarm && !calf && !calfDraft(logCtx())) {
       const sets = E.sessionSets(ST, open.id);
       const mine = sets.filter(s => s.slot === d.slot && !s.warmup).length, theirs = sets.filter(s => s.slot === partner && !s.warmup).length;
-      if (theirs < mine) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
+      if (theirs < mine && (sets.filter(s=>s.slot===partner&&!s.warmup).length < (findItem(partner).it.sets||3))) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
     }
     const { it } = findItem(d.slot);
     startRest(wasWarm ? 60 : restFor(d.exId, it), { label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
     render();
   },
   undoSet: async el => {
-    const id = el.dataset.v; const s = ST.sets.find(x => x.id === id); if (!s) return;
-    await emit('DEL', { id }, { silent: true });
+    const ids=el.dataset.v.split(','); const s=ST.sets.find(x=>x.id===ids[0]); if(!s)return;
+    await emitMany(ids.filter(id=>ST.sets.some(x=>x.id===id)).map(id=>['DEL',{id}]),{silent:true});
     if (UI.draft && UI.draft.slot === s.slot && UI.draft.exId===s.exId && E.currentKey(ST,s.exId)===E.setKey(ST,s)) Object.assign(UI.draft, { load: +s.load || 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup });
     if (TM.slot === s.slot) stopTimer();
     saveDraft(); $('#toast').className = 'toast'; render(); toast('Serie deshecha');
