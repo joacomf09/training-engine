@@ -37,6 +37,16 @@ const { p: p1 } = await page();
 await p1.click('#cta button'); await p1.waitForTimeout(400); await p1.click('.item >> nth=0'); await p1.waitForTimeout(300);
 await p1.fill('input[data-f=load]', '70'); await p1.fill('input[data-f=reps]', '8'); await p1.click('.seg button[data-v="2"]'); await p1.click('button[data-a=saveSet]'); await p1.waitForTimeout(500);
 R.sinCuentaEntrena = (await counts(p1)).series === 1;
+// Generador + nube: una rutina guardada, un plan semanal y un ejercicio propio viajan en la copia.
+for (const s of ['[data-a=tSkip]', 'button.back', '[data-a=toOverview]']) { const l = p1.locator(s).first(); if (await l.isVisible().catch(() => false)) { await l.click(); await p1.waitForTimeout(250); } }
+await p1.click('nav [data-v=hoy]'); await p1.waitForTimeout(250);
+await p1.click('[data-a=prepOpen]:not([data-v])'); await p1.waitForTimeout(250); await p1.click('[data-a=prepSplit][data-v=pull]'); await p1.click('[data-a=prepGen]'); await p1.waitForTimeout(250);
+await p1.fill('[data-a=prepName]', 'Pull nube'); await p1.dispatchEvent('[data-a=prepName]', 'change'); await p1.click('[data-a=prepSave]'); await p1.waitForTimeout(300);
+await p1.click('[data-a=prepMode][data-v=week]'); await p1.waitForTimeout(250); await p1.click('[data-a=weekSave]'); await p1.waitForTimeout(300);
+await p1.click('[data-a=libOpen]'); await p1.waitForTimeout(250); await p1.click('button[data-a=exNew] >> nth=0'); await p1.waitForTimeout(250);
+await p1.fill('#sheet [data-n=name]', 'Pullover en polea alta'); await p1.fill('#sheet [data-n=steps]', 'Brazos extendidos arriba\nLlevar la barra a los muslos'); await p1.click('#sheet [data-a=exSave]'); await p1.waitForTimeout(300);
+if (await p1.locator('#sheet [data-a=exSave]').isVisible().catch(() => false)) { await p1.click('#sheet [data-a=exSave]'); await p1.waitForTimeout(300); }
+await p1.click('#sheet button[data-a=closeSheet]').catch(() => {}); await p1.click('[data-a=libClose]'); await p1.waitForTimeout(250);
 for (const s of ['[data-a=tSkip]', 'button.back', '[data-a=toOverview]']) { const l = p1.locator(s).first(); if (await l.isVisible().catch(() => false)) { await l.click(); await p1.waitForTimeout(250); } }
 await datos(p1); R.cardSinSesion = await p1.isVisible('[data-a=cloudSend]');
 await login(p1, 'a@example.com', '000000'); R.codigoMalo = await toastTxt(p1);
@@ -61,6 +71,14 @@ await p3.click('[data-a=cloudRestore] >> nth=0'); await p3.waitForTimeout(400);
 R.revisaAntesDeReemplazar = await p3.isVisible('#sheet button[data-a=doImport]');
 await p3.click('#sheet button[data-a=doImport]'); await p3.waitForTimeout(800);
 R.restauradoOtroTelefono = JSON.stringify(await counts(p3)) === JSON.stringify(await counts(p1));
+const P = p => p.evaluate(async () => { const E = await import('./engine.js'); const evs = await new Promise(res => { const r = indexedDB.open('training-engine', 1); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }); const s = E.replay(evs); return JSON.stringify([s.templates, s.weekPlans, s.customEx]); });
+R.rutinasPlanesEjerciciosDesdeNube = (await P(p3)) === (await P(p1)) && /Pull nube/.test(await P(p3));
+await p3.click('nav [data-v=hoy]').catch(() => {}); await p3.waitForTimeout(250);
+await p3.click('[data-a=prepOpen]:not([data-v])'); await p3.waitForTimeout(250); await p3.click('[data-a=prepMode][data-v=mine]'); await p3.waitForTimeout(250);
+await p3.click('[data-a=tplStart] >> nth=0'); await p3.waitForTimeout(500);
+R.rutinaRestauradaSeEmpieza = await p3.evaluate(async () => { const E = await import('./engine.js'); const evs = await new Promise(res => { const r = indexedDB.open('training-engine', 1); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }); return E.openSession(E.replay(evs))?.name === 'Pull nube'; });
+for (const s of ['button.back', '[data-a=toOverview]']) { const l = p3.locator(s).first(); if (await l.isVisible().catch(() => false)) { await l.click(); await p3.waitForTimeout(250); } }
+await p3.click('[data-a=goHoy]').catch(() => {});
 // Cerrar sesión no borra datos locales; sin red se sigue entrenando.
 await datos(p3); await p3.click('[data-a=cloudOut]'); await p3.waitForTimeout(400);
 R.cerrarSesionConservaDatos = (await counts(p3)).series === 1 && await p3.evaluate(() => !localStorage.getItem('te.cloud'));

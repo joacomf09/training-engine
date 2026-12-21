@@ -1,7 +1,7 @@
 // Cada versión instala una copia completa antes de retirar la anterior.
-const C = 'training-engine-v11';
+const C = 'training-engine-v13';
 const shell = [
-  'index.html', 'app.js', 'engine.js', 'body.js','mobile.js','cloud.js','atlas.webp', 'charts.js', 'manifest.webmanifest',
+  'index.html', 'app.js', 'engine.js', 'body.js','mobile.js','routines.js','library.js','lookup.js','cloud.js','atlas.webp', 'charts.js', 'manifest.webmanifest',
   'fonts/chakra-petch-latin-600-normal.woff2', 'fonts/chakra-petch-latin-700-normal.woff2',
   'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-600-normal.woff2',
   'fonts/inter-latin-700-normal.woff2', 'forza-180.png', 'forza-192.png', 'forza-512.png'

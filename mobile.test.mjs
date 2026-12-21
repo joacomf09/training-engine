@@ -18,10 +18,13 @@ console.log('OK: carga, repeticiones, drops, calendario, comparaciones y unidade
 import * as charts from './charts.js';
 import {muscleMap} from './body.js';
 import {createCloud} from './cloud.js';
+import * as R from './routines.js';
+import * as L from './library.js';
+import { createLookup } from './lookup.js';
 const source=readFileSync(new URL('./app.js',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace('export const APP_VERSION','const APP_VERSION').split("document.addEventListener('click'")[0];
 const values=new Map();
 const localStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
-const data={...M,...charts,muscleMap,createCloud,E,localStorage,assert,document:{querySelector:()=>null,addEventListener(){}},window:{addEventListener(){}}};
+const data={...M,...charts,muscleMap,R,L,createLookup,createCloud,E,localStorage,assert,document:{querySelector:()=>null,addEventListener(){}},window:{addEventListener(){}}};
 new Function(...Object.keys(data),source+`
 for(const v of [vHoy,vCuerpo,vProgreso,vSemana,vAjustes])assert.ok(v().length);
 const date=today(),dayId=E.nextRefDay(ST),plan=E.planDay(ST,dayId,date).items;
