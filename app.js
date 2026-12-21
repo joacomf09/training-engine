@@ -62,20 +62,42 @@ function openDB() {
 const tx = (mode, fn) => new Promise((res, rej) => { const t = db.transaction(STORE, mode); const s = t.objectStore(STORE); const out = fn(s); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abortada')); });
 const loadAll = () => tx('readonly', s => s.getAll());
 // La serie no figura como guardada hasta que la escritura local se confirma (oncomplete).
-async function emitMany(list, opts = {}) {
-  let seq = EVENTS.length ? EVENTS[EVENTS.length - 1].seq : 0;
-  const evs = list.map(([type, payload]) => ({ seq: ++seq, id: uid(), ts: new Date().toISOString(), type, payload, v: 1, subject_id: 'me' }));
-  await tx('readwrite', s => evs.forEach(e => s.put(e)));
-  EVENTS.push(...evs);
-  ST = E.replay(EVENTS);
-  if (!opts.silent) render();
-  return evs;
+// 0.6.1: las escrituras pasan por una cola y el número de orden se reserva DENTRO de la transacción,
+// leyendo la última clave guardada (también la de otra pestaña). add() nunca sobrescribe un evento.
+let writeQueue = Promise.resolve();
+const queued = fn => { const run = writeQueue.then(fn, fn); writeQueue = run.catch(() => {}); return run; };
+function appendTx(list) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(STORE, 'readwrite'), s = t.objectStore(STORE);
+    let evs = [], last = 0;
+    const cur = s.openCursor(null, 'prev');
+    cur.onsuccess = () => {
+      last = cur.result ? cur.result.key : 0;
+      let seq = last;
+      evs = list.map(([type, payload]) => ({ seq: ++seq, id: uid(), ts: new Date().toISOString(), type, payload, v: 1, subject_id: 'me' }));
+      evs.forEach(e => s.add(e));
+    };
+    t.oncomplete = () => res({ evs, last }); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abortada'));
+  });
+}
+function emitMany(list, opts = {}) {
+  return queued(async () => {
+    const { evs, last } = await appendTx(list);
+    // Si otra pestaña escribió mientras tanto, la memoria se reconcilia con lo guardado.
+    if (last !== (EVENTS.length ? EVENTS[EVENTS.length - 1].seq : 0)) EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
+    else EVENTS.push(...evs);
+    ST = E.replay(EVENTS);
+    if (!opts.silent) render();
+    return evs;
+  });
 }
 const emit = (type, payload, opts) => emitMany([[type, payload]], opts);
-async function replaceAll(events) {
-  await tx('readwrite', s => { s.clear(); events.forEach(e => s.put(e)); });
-  EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
-  ST = E.replay(EVENTS);
+function replaceAll(events) {
+  return queued(async () => {
+    await tx('readwrite', s => { s.clear(); events.forEach(e => s.add(e)); });
+    EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
+    ST = E.replay(EVENTS);
+  });
 }
 
 // ---------- arranque ----------
@@ -95,7 +117,7 @@ async function boot() {
     UI.screen = 'session';
     const d = LS.get('draft');
     if (d && d.sessionId === open.id) { if (ST.sets.some(s=>s.id===d.setId) || (d.context && d.context !== E.currentKey(ST,d.exId))) initDraft(d.slot,d.exId);
-      else { UI.draft=d; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
+      else { UI.draft={ ...d, setId: 'T' + uid() }; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
   }
   if (location.hash.includes('access_token=')) { try { CLOUD.handleRedirect(location.hash); toast('Sesión iniciada con Google'); UI.tab = 'ajustes'; UI.ajustes = 'datos'; } catch {} history.replaceState(null, '', location.pathname); }
   render(); checkUpdate();
@@ -440,8 +462,9 @@ function initDraft(slot, exId) {
   exId = exId || remembered[open.id+'/'+slot] || done.at(-1)?.exId || it.ex;
   const context = E.currentKey(ST,exId);
   const cached = LS.get('drafts')?.[draftKey({sessionId:open.id,slot,exId,context})];
+  // El borrador recuperado recibe un id nuevo: otra pestaña puede tener la misma copia guardada.
   if (cached && !ST.sets.some(s=>s.id===cached.setId)) {
-    UI.draft=cached; saveDraft(); return;
+    UI.draft={ ...cached, setId: 'T' + uid() }; saveDraft(); return;
   }
   const lastSet = done.filter(s => s.exId === exId && !s.warmup && E.setKey(ST, s) === E.currentKey(ST, exId)).at(-1);
   const sug = E.suggestion(ST, exId, it, { excludeSession: open.id });
@@ -450,6 +473,18 @@ function initDraft(slot, exId) {
     : { load: sug.load ?? null, reps: sug.reps ?? it.lo ?? 10, rir: null };
   Object.assign(UI.draft, { setId: 'T' + uid(), sessionId: open.id, slot, exId, context: E.currentKey(ST, exId), warmup: !!it.warm && !lastSet, drops: [], pain: null, ignoreAdj: false });
   saveDraft();
+}
+// Tras corregir o borrar una serie: los borradores que habían heredado sus valores (sin tocarlos)
+// pasan a heredar de la última serie vigente. Lo que el usuario escribió a mano no se toca.
+function syncDrafts(old) {
+  if (!old) return;
+  const inherited = d => d && d.sessionId === old.sessionId && d.slot === old.slot && d.exId === old.exId && d.context === E.setKey(ST, old) && +d.load === +old.load && d.reps === old.reps;
+  const src = E.sessionSets(ST, old.sessionId).filter(s => s.slot === old.slot && s.exId === old.exId && !s.warmup && E.setKey(ST, s) === E.setKey(ST, old)).at(-1);
+  const fix = d => { if (!inherited(d)) return false; if (src) { d.load = +src.load || 0; d.reps = src.reps; } else { const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: d.sessionId }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } } return true; };
+  const bank = LS.get('drafts') || {}; let changed = false;
+  for (const k of Object.keys(bank)) if (fix(bank[k])) changed = true;
+  if (changed) LS.set('drafts', bank);
+  if (UI.draft && fix(UI.draft)) saveDraft();
 }
 function saveDraft() {
   const d=UI.draft;
@@ -1029,7 +1064,9 @@ function goLog(slot, exId) { UI.tab="hoy"; initDraft(slot, exId); UI.slot = slot
 
 // 0.6.1: las preferencias viven en el registro de eventos (PREF) y entran al respaldo.
 // te.forza queda como copia espejo para arrancar y para volver a 0.6.0 sin perder ajustes.
-const prefs=()=>{ const { rests, ...ls } = LS.get('forza') || {}; return { ...ls, ...(ST?.prefs || {}) }; };
+// Una vez migrado, el registro es la única fuente: no se mezclan ausencias con el espejo local.
+const prefs=()=>{ if (ST?.prefs?._migratedLS) return ST.prefs; const { rests, ...ls } = LS.get('forza') || {}; return { ...ls, ...(ST?.prefs || {}) }; };
+const mirrorPrefs=()=>{ LS.set('forza', Object.fromEntries(Object.entries(ST.prefs).filter(([k]) => !k.startsWith('_')))); const t = ST.prefs.theme || 'dark'; LS.set('theme', t); document.documentElement.dataset.theme = t; };
 const savePref=patch=>{ LS.set('forza',{...(LS.get('forza')||{}),...patch}); return emit('PREF',patch,{silent:true}); };
 async function migratePrefs(){
   const ls=LS.get('forza'); const evs=E.prefsMigration(ST, ls); if(!evs.length) return;
@@ -1218,7 +1255,7 @@ const A = {
   undoSet: async el => {
     const id = el.dataset.v; const s = ST.sets.find(x => x.id === id); if (!s) return;
     await emit('DEL', { id }, { silent: true });
-    if (UI.draft && UI.draft.slot === s.slot && UI.draft.exId===s.exId && E.currentKey(ST,s.exId)===E.setKey(ST,s)) Object.assign(UI.draft, { load: +s.load || 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup });
+    if (UI.draft && UI.draft.slot === s.slot && UI.draft.exId===s.exId && E.currentKey(ST,s.exId)===E.setKey(ST,s)) Object.assign(UI.draft, { load: +s.load || 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, drops: (s.drops || []).map(x => ({ ...x })), pain: s.pain || null });
     if (TM.slot === s.slot) stopTimer();
     saveDraft(); $('#toast').className = 'toast'; render(); toast('Serie deshecha');
   },
@@ -1268,8 +1305,8 @@ const A = {
   editRir: el => { readSheetFields(); UI.sdraft.rir = +el.dataset.v; renderSheet(); },
   editWarm: () => { readSheetFields(); UI.sdraft.warmup = !UI.sdraft.warmup; renderSheet(); },
   editPain: el => { readSheetFields(); UI.sdraft.pain = UI.sdraft.pain === el.dataset.v ? null : el.dataset.v; renderSheet(); },
-  saveEdit: async () => { readSheetFields(); const s = UI.sdraft; if (invalidSet(s)) return toast(invalidSet(s)); closeSheet(); await emit('SET_EDIT', { id: s.id, load: s.load ?? 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, pain: s.pain || null }); toast('Serie corregida: récords recalculados'); },
-  delSet: async el => { if (!armed(el, 'Tocá otra vez para borrar')) return; closeSheet(); await emit('DEL', { id: el.dataset.v }); toast('Serie borrada'); },
+  saveEdit: async () => { readSheetFields(); const s = UI.sdraft; if (invalidSet(s)) return toast(invalidSet(s)); const old = ST.sets.find(x => x.id === s.id); closeSheet(); await emit('SET_EDIT', { id: s.id, load: s.load ?? 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, pain: s.pain || null }); syncDrafts(old); toast('Serie corregida: récords recalculados'); },
+  delSet: async el => { if (!armed(el, 'Tocá otra vez para borrar')) return; const old = ST.sets.find(x => x.id === el.dataset.v); closeSheet(); await emit('DEL', { id: el.dataset.v }); syncDrafts(old); toast('Serie borrada'); },
   del: el => { UI.pick = UI.pick.filter(x => x !== el.dataset.v); emit('DEL', { id: el.dataset.v }); },
   pickerAdd: () => openSheet('picker', { mode: 'add' }),
   pickerSwap: () => { readDraftInputs(); openSheet('picker', { mode: 'swap', from: UI.draft.exId }); },
@@ -1380,7 +1417,9 @@ const A = {
   doImport: async () => {
     const ev = UI.sdraft?.events, expect = UI.sdraft?.verify?.counts; closeSheet(); if (!ev) return;
     try { await replaceAll(ev); } catch { EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq); ST = E.replay(EVENTS); render(); return toast('No se importó nada: tus datos siguen como estaban', 'pr'); }
-    await migratePrefs(); if (ST.prefs.theme) { LS.set('theme', ST.prefs.theme); document.documentElement.dataset.theme = ST.prefs.theme; }
+    // Importar es explícito: las preferencias del respaldo reemplazan las del teléfono. No se migra el espejo anterior.
+    if (!ST.prefs._migratedLS) { try { await emit('PREF', { _migratedLS: true }, { silent: true }); } catch {} }
+    mirrorPrefs();
     UI.screen = null; UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); stopTimer(); render();
     const got = E.stateCounts(ST);
     toast(JSON.stringify(got) === JSON.stringify(expect) ? 'Respaldo restaurado y verificado' : 'Restaurado, pero los recuentos no coinciden: revisá', JSON.stringify(got) === JSON.stringify(expect) ? '' : 'pr');
