@@ -27,14 +27,10 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Sintaxis
         run: node --check app.js && cp app.js "$RUNNER_TEMP/app.mjs" && node --check "$RUNNER_TEMP/app.mjs"
-      - name: Motor
-        run: node engine.test.mjs
-      - name: Mapa muscular
-        run: node body.test.mjs
-      - name: Móvil
-        run: node mobile.test.mjs
-      - name: Service worker
-        run: node sw.test.mjs
+      - name: Pruebas (todas las *.test.mjs de la raíz)
+        run: |
+          set -e
+          for t in *.test.mjs; do echo "== $t"; node "$t"; done
       - name: Versión coherente
         run: |
           app=$(sed -n "s/^export const APP_VERSION = '\(.*\)';/\1/p" app.js)
