@@ -8,6 +8,9 @@ import * as E from './engine.js';
 import * as M from './mobile.js';
 import * as charts from './charts.js';
 import { muscleMap } from './body.js';
+import * as R from './routines.js';
+import * as L from './library.js';
+import { createLookup } from './lookup.js';
 
 // IndexedDB mínima: transacciones serializadas, cursor hacia atrás, add() que falla con clave repetida.
 function fakeDB() {
@@ -40,7 +43,7 @@ const values = new Map();
 const localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, String(v)), removeItem: k => values.delete(k) };
 const db0 = fakeDB();
 const elStub = () => ({ className: '', innerHTML: '', textContent: '', dataset: {}, value: '' });
-const data = { ...M, ...charts, muscleMap, createCloud: () => ({ configured: false }), E, localStorage, assert, db0, structuredClone,
+const data = { ...M, ...charts, muscleMap, R, L, createLookup, createCloud: () => ({ configured: false }), E, localStorage, assert, db0, structuredClone,
   document: { querySelector: () => elStub(), querySelectorAll: () => [], addEventListener() {}, documentElement: { dataset: {} }, body: { classList: { toggle() {} } } },
   window: { addEventListener() {}, scrollTo() {} }, navigator: {}, history: { replaceState() {} }, location: { hash: '', pathname: '/' } };
 
@@ -126,6 +129,16 @@ await new Function(...Object.keys(data), source + `return (async () => {
   UI.sdraft = { events: bad, verify: E.verifyBackup(bad) }; await A.doImport();
   assert.equal(indexedDBRows().length, before, '2: importación fallida no cambia el registro');
   assert.equal(localStorage.getItem('te.forza'), mirror, '2: ni el espejo');
+  // ---------- auditoría 10:11: comparación solo entre sesiones equivalentes ----------
+  const mk = async (id, extra, start) => { await emit('SESSION_START', { id, date, plan: [{ ex: 'jalon', sets: 3, lo: 8, hi: 10, rir: 1 }], gymId: 'g1', ...extra }, { silent: true }); await emit('SESSION_END', { id }, { silent: true }); ST.sessions[id].start = start; };
+  await mk('U1', { name: 'Upper', templateId: 'T1', split: 'upper' }, '2027-01-01T10:00:00Z');
+  await mk('L1', { name: 'Lower', templateId: 'T2', split: 'lower' }, '2027-01-02T10:00:00Z');
+  await mk('F1', {}, '2027-01-03T10:00:00Z');
+  const now = { id: 'U2', templateId: 'T1', gymId: 'g1', start: '2027-01-04T10:00:00Z' };
+  assert.equal(prevComparable(now)?.id, 'U1', 'Upper se compara con el Upper anterior, no con el Lower más reciente');
+  assert.equal(prevComparable({ id: 'L2', templateId: 'T2', gymId: 'g1', start: '2027-01-04T10:00:00Z' })?.id, 'L1');
+  assert.equal(prevComparable({ id: 'F2', gymId: 'g1', start: '2027-01-04T10:00:00Z' }), null, 'una sesión libre no se compara con nada');
+  assert.equal(prevComparable({ id: 'U3', templateId: 'T1', gymId: 'g2', start: '2027-01-04T10:00:00Z' }), null, 'otro gimnasio: sin comparación');
   // RIR opcional: omitirlo guarda la serie y restaura el valor nulo, sin inventar un 0.
   await replaceAll([]);
   await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
