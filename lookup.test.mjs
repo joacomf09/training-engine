@@ -40,7 +40,9 @@ assert.ok(!/<|>/.test(p.desc + p.steps.join('')), 'sin HTML');
 
 const en = await L.proposal(102);
 assert.equal(en.lang, 'en', 'sin español usa inglés y lo marca');
-assert.match(en.attribution, /wger\.de contributors · CC-BY-SA 4\.0/, 'atribución por defecto si falta');
+assert.match(en.attribution, /autor no indicado · licencia no indicada/, 'sin licencia informada no se inventa una');
+assert.equal(en.licenseUnknown, true); assert.equal(en.license, null);
+assert.equal(p.licenseUnknown, false); assert.equal(p.license, 'CC-BY-SA 4');
 
 await assert.rejects(L.proposal(999), /wger respondió 404/);
 await assert.rejects(createLookup({ fetchFn: async () => { throw new TypeError('Failed to fetch'); } }).search('prensa'), /Failed to fetch/, 'sin red: error claro');

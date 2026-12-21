@@ -134,10 +134,11 @@ await new Function(...Object.keys(data), source + `return (async () => {
   await mk('U1', { name: 'Upper', templateId: 'T1', split: 'upper' }, '2027-01-01T10:00:00Z');
   await mk('L1', { name: 'Lower', templateId: 'T2', split: 'lower' }, '2027-01-02T10:00:00Z');
   await mk('F1', {}, '2027-01-03T10:00:00Z');
-  const now = { id: 'U2', templateId: 'T1', gymId: 'g1', start: '2027-01-04T10:00:00Z' };
+  const jplan = [{ ex: 'jalon', sets: 3, lo: 8, hi: 10, rir: 1 }];
+  const now = { id: 'U2', templateId: 'T1', gymId: 'g1', start: '2027-01-04T10:00:00Z', plan: jplan };
   assert.equal(prevComparable(now)?.id, 'U1', 'Upper se compara con el Upper anterior, no con el Lower más reciente');
-  assert.equal(prevComparable({ id: 'L2', templateId: 'T2', gymId: 'g1', start: '2027-01-04T10:00:00Z' })?.id, 'L1');
-  assert.equal(prevComparable({ id: 'F2', gymId: 'g1', start: '2027-01-04T10:00:00Z' }), null, 'una sesión libre no se compara con nada');
+  assert.equal(prevComparable({ id: 'L2', templateId: 'T2', gymId: 'g1', start: '2027-01-04T10:00:00Z', plan: jplan })?.id, 'L1');
+  assert.equal(prevComparable({ id: 'F2', gymId: 'g1', start: '2027-01-04T10:00:00Z', plan: jplan }), null, 'una sesión libre no se compara con nada');
   assert.equal(prevComparable({ id: 'U3', templateId: 'T1', gymId: 'g2', start: '2027-01-04T10:00:00Z' }), null, 'otro gimnasio: sin comparación');
   // RIR opcional: omitirlo guarda la serie y restaura el valor nulo, sin inventar un 0.
   await replaceAll([]);
@@ -256,5 +257,51 @@ await new Function(...Object.keys(data), source + `return (async () => {
   assert.deepEqual(E.restAverage(restored,restEx),{count:1,seconds:45},'sobrevive respaldo');
   assert.match(E.exportCSV(restored),/descanso_segundos/);
   console.log('OK: promedio de descanso por ejercicio, anticipado, vencido, sin duplicados y respaldo');
+  // ---------- auditoría 10:49 · P1/P2 ----------
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const rplan = [{ ex: 'jalon', sets: 3, lo: 8, hi: 10, rir: 1, rest: 120 }, { ex: 'remo_t', sets: 3, lo: 8, hi: 10, rir: 1, rest: 120 }, { ex: 'curl', sets: 2, lo: 10, hi: 12, rir: 1, rest: 90 }];
+  await emit('SESSION_START', { id: 'RS1', date, plan: rplan, gymId: 'g1', name: 'Pull A', templateId: 'TPL1', split: 'pull' }, { silent: true });
+  await emit('SESSION_LAYOUT', { sessionId: 'RS1', order: ['i1', 'i0', 'i2'], omitted: ['i2'], extras: [] }, { silent: true });
+  await emit('SUPERSET', { sessionId: 'RS1', a: 'i0', b: 'i1' }, { silent: true });
+  await A.resume();
+  const rs = E.openSession(ST);
+  assert.notEqual(rs.id, 'RS1');
+  assert.deepEqual([rs.name, rs.templateId, rs.split], ['Pull A', 'TPL1', 'pull'], 'retomar conserva nombre, rutina y división');
+  assert.deepEqual(rs.layout?.omitted, ['i2'], 'retomar conserva omitidos'); assert.deepEqual(rs.layout?.order, ['i1', 'i0', 'i2'], 'y el orden');
+  assert.equal(rs.supersets.length, 1, 'y las superseries');
+  // Editar un ejercicio propio con variante no duplica la variante en el nombre.
+  await emit('EXERCISE', { id: 'u_var', name: 'Remo (agarre neutro)', baseName: 'Remo', variant: 'agarre neutro', muscles: { espalda: 1 }, unit: 'kg', inc: 2.5, kind: 'comp', equip: 'polea', custom: true, ficha: { desc: 'Uno', steps: ['a'] } }, { silent: true });
+  A.exEdit({ dataset: { v: 'u_var' } });
+  assert.equal(UI.sdraft.name, 'Remo', 'el campo nombre trae el nombre base');
+  await emit('EXERCISE', { id: 'u_old', name: 'Press (inclinado)', variant: 'inclinado', muscles: { pecho: 1 }, unit: 'kg', inc: 2.5, kind: 'comp', equip: 'banco', custom: true }, { silent: true });
+  A.exEdit({ dataset: { v: 'u_old' } });
+  assert.equal(UI.sdraft.name, 'Press', 'ejercicios viejos sin nombre base: tampoco duplica');
+  // Cambiar la ficha revisada vuelve a "pendiente".
+  await emit('EX_PREF', { exId: 'u_var', fichaReview: { by: 'Joaquín', date } }, { silent: true });
+  const realQS = document.querySelector; let fields = {};
+  document.querySelector = sel => { const m = /data-n=([a-z]+)/.exec(sel); return m ? { value: fields[m[1]] ?? '' } : realQS(sel); };
+  A.exEdit({ dataset: { v: 'u_var' } }); Object.assign(UI.sdraft, { desc: 'Uno', steps: 'a' });
+  await A.exSave({});
+  assert.ok(ST.exPrefs.u_var?.fichaReview, 'guardar sin cambios conserva la revisión');
+  A.exEdit({ dataset: { v: 'u_var' } }); Object.assign(UI.sdraft, { desc: 'Otra técnica' });
+  await A.exSave({});
+  assert.ok(!ST.exPrefs.u_var?.fichaReview, 'cambiar la ficha invalida la revisión');
+  assert.equal(E.exInfo(ST, 'u_var').name, 'Remo (agarre neutro)', 'sin variante duplicada');
+  document.querySelector = realQS;
+  // Entradas de rutina fuera de rango se rechazan.
+  UI.prep = { items: [{ ex: 'jalon', sets: 3, lo: 8, hi: 10, rir: 1, rest: 120 }] }; UI.sdraft = { i: 0 };
+  let toasts = []; const realToast = toast; toast = m => toasts.push(m);
+  const tryItem = vals => { document.querySelector = sel => { const m = /data-p=([a-z]+)/.exec(sel); return m ? { value: vals[m[1]] ?? '' } : realQS(sel); }; toasts = []; A.prepItemSave(); document.querySelector = realQS; return toasts.length === 0; };
+  assert.equal(tryItem({ sets: '3', lo: '8', hi: '10', rir: '7', rest: '120' }), false, 'RIR 7 rechazado');
+  assert.equal(tryItem({ sets: '3', lo: '8', hi: '10', rir: '1', rest: '5000' }), false, 'descanso fuera del temporizador rechazado');
+  assert.equal(tryItem({ sets: '40', lo: '8', hi: '10', rir: '1', rest: '120' }), false, '40 series rechazado');
+  assert.equal(tryItem({ sets: '3', lo: '12', hi: '8', rir: '1', rest: '120' }), false, 'máximo menor que mínimo rechazado');
+  assert.equal(tryItem({ sets: '3', lo: '8', hi: '10', rir: '1.5', rest: '120' }), false, 'decimales rechazados');
+  assert.equal(UI.prep.items[0].rir, 1, 'nada inválido llega a la rutina');
+  assert.equal(tryItem({ sets: '4', lo: '6', hi: '8', rir: '0', rest: '180' }), true);
+  assert.deepEqual([UI.prep.items[0].sets, UI.prep.items[0].rir, UI.prep.items[0].rest], [4, 0, 180]);
+  toast = realToast;
+  console.log('OK: auditoría 10:49 · retomar conserva identidad, edición sin variante duplicada, revisión invalidada al cambiar, entradas validadas');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));

@@ -117,7 +117,7 @@ assert.ok(R.generateWorkout(st0, 'upper', { minutes: 35 }).items.every(i => !pri
 assert.deepEqual(R.priorityGaps(st0, [{ ex: 'press_banca' }], ['triceps', 'pecho']), ['triceps']);
 assert.ok(R.generateWorkout(st0, 'upper', { priorities: ['gluteos'] }).warnings.some(x => /no entra en Upper/.test(x)), 'prioridad fuera de la división: avisa');
 // Auditoría 10:11 · 2. Solo se comparan sesiones equivalentes.
-const S = (id, o) => ({ id, ...o });
+const S = (id, o) => ({ id, plan: [{ ex: 'jalon', sets: 3, lo: 8, hi: 10, rir: 1 }], ...o });
 assert.equal(R.comparable(S('a', { templateId: 'T1' }), S('b', { templateId: 'T2' })), false, 'Upper y Lower guardadas no se comparan');
 assert.equal(R.comparable(S('a', { templateId: 'T1' }), S('b', { templateId: 'T1' })), true, 'misma rutina sí');
 assert.equal(R.comparable(S('a', {}), S('b', {})), false, 'sesiones libres no se comparan');
@@ -129,4 +129,15 @@ assert.equal(R.comparable(S('a', { split: 'upper', plan: pl(['jalon', 'press_ban
 assert.equal(R.comparable(S('a', { split: 'upper', plan: pl(['jalon']) }), S('b', { split: 'upper', plan: pl(['remo_maquina']) })), false, 'misma división con otros ejercicios no');
 assert.equal(R.comparable(S('a', { split: 'upper', plan: pl(['jalon']) }), S('b', { split: 'lower', plan: pl(['jalon']) })), false);
 assert.equal(E.replay([...base, ev('SESSION_START', { id: 'Sx', date: '2027-01-12', split: 'upper', plan: [] })]).sessions.Sx.split, 'upper');
+// P2 auditoría 10:49: misma rutina guardada con ejercicios distintos no se compara.
+{
+  const pl = xs => xs.map(ex => ({ ex, sets: 3, lo: 8, hi: 10, rir: 1 }));
+  const a = { id: 'a', templateId: 'T', plan: pl(['jalon', 'remo_t']) };
+  assert.equal(R.comparable(a, { id: 'b', templateId: 'T', plan: pl(['remo_t', 'jalon']) }), true, 'mismo contenido en otro orden: comparable');
+  assert.equal(R.comparable(a, { id: 'c', templateId: 'T', plan: pl(['jalon', 'curl']) }), false, 'misma plantilla, otro ejercicio: no comparable');
+  assert.equal(R.comparable(a, { id: 'd', templateId: 'T', plan: pl(['jalon', 'remo_t', 'curl']), layout: { omitted: ['i2'] } }), true, 'omitido no cuenta');
+  assert.equal(R.comparable(a, { id: 'e', templateId: 'T', plan: pl(['jalon']), layout: { extras: [{ slot: 'x1', ex: 'remo_t' }] } }), true, 'extra agregado sí cuenta');
+  assert.deepEqual(R.validateItem({ sets: 3, lo: 8, hi: 10, rir: 1, rest: 120 }), []);
+  assert.deepEqual(R.validateItem({ sets: 0, lo: 8, hi: 6, rir: 5, rest: 10 }).sort(), ['hi', 'rest', 'rir', 'sets']);
+}
 console.log('OK: divisiones, tiempo, equipo, prioridades, regenerar, plan semanal, rutinas, ejercicios propios, fichas y respaldo');

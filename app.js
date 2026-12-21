@@ -1598,7 +1598,8 @@ const A = {
     keepAwake(); window.scrollTo(0, 0);
   },
   endStale: () => { const o = E.openSession(ST); if (o) emit('SESSION_END', { id: o.id, note: 'Cerrada después' }); },
-  resume: async () => { const o = E.openSession(ST); if (o) { await emit('SESSION_END', { id: o.id }); UI.screen = 'session'; await emit('SESSION_START', { id: 'S' + uid(), date: o.date, dayId: o.dayId, plan: o.plan, gymId: o.gymId, mesoWeek: o.mesoWeek, deload: o.deload }); } },
+  // Retomar conserva la identidad de la rutina (nombre, plantilla, división) y el orden/omisiones/extras.
+  resume: async () => { const o = E.openSession(ST); if (o) { const id = 'S' + uid(); await emit('SESSION_END', { id: o.id }); UI.screen = 'session'; await emitMany([['SESSION_START', { id, date: o.date, dayId: o.dayId, routineId: o.routineId, plan: o.plan, gymId: o.gymId, mesoWeek: o.mesoWeek, deload: o.deload, name: o.name, templateId: o.templateId, split: o.split }], ...(o.layout ? [['SESSION_LAYOUT', { sessionId: id, ...o.layout }]] : []), ...(o.supersets || []).map(x => ['SUPERSET', { sessionId: id, a: x.a, b: x.b }])]); } },
   moveMenu: el=>{UI.moveMenu=UI.moveMenu===el.dataset.v?null:el.dataset.v;render();},
   moveUnit: el=>{const open=E.openSession(ST);if(!open)return;const ids=sessionUnits(open,sessionItems(open).items).map(u=>u[0].slot),i=ids.indexOf(el.dataset.v),j=i+Number(el.dataset.dir);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];return moveSessionUnits(ids);},
   omitExercise: el=>omitExercise(el.dataset.v),
@@ -1890,8 +1891,9 @@ const A = {
   prepItemSave: () => {
     const it = UI.prep.items[UI.sdraft.i]; const v = k => $(`#sheet [data-p=${k}]`)?.value;
     const n = k => { const x = num(v(k)); return x == null ? it[k] : x; };
-    const next = { ...it, sets: Math.max(1, Math.round(n('sets'))), lo: Math.round(n('lo')), hi: Math.round(n('hi')), rir: Math.round(n('rir')), rest: Math.round(n('rest')), note: (v('note') || '').trim() };
-    if (!(next.lo > 0 && next.hi >= next.lo)) return toast('Revisá el rango de repeticiones');
+    const next = { ...it, sets: n('sets'), lo: n('lo'), hi: n('hi'), rir: n('rir'), rest: n('rest'), note: (v('note') || '').trim().slice(0, 200) };
+    const bad = R.validateItem(next);
+    if (bad.length) { const L = R.ITEM_LIMITS, lbl = { sets: 'Series', lo: 'Reps mínimas', hi: 'Reps máximas', rir: 'RIR', rest: 'Descanso (s)' }; return toast(bad.map(k => k === 'hi' && next.hi < next.lo ? 'Reps máximas ≥ mínimas' : `${lbl[k]}: entero entre ${L[k][0]} y ${L[k][1]}`).join(' · ')); }
     UI.prep.items[UI.sdraft.i] = next; closeSheet(); render();
   },
   prepAdd: () => openSheet('picker', { mode: 'prep', q: '' }),
@@ -1929,16 +1931,21 @@ const A = {
   exEdit: el => {
     const x = E.exInfo(ST, el.dataset.v); const fi = x.custom ? x.ficha : ST.exPrefs[x.id]?.ficha;
     const prim = Object.entries(x.muscles).find(([, w]) => w >= 1)?.[0] || 'pecho';
-    openSheet('exNew', { id: x.id, name: x.name, variant: x.variant || '', equip: x.equip, prim, kind: x.kind, unit: x.unit, link: x.link || '', sec: Object.entries(x.muscles).filter(([, w]) => w > 0 && w < 1).map(([m]) => m), ...draftFromFicha(fi || {}) });
+    openSheet('exNew', { id: x.id, name: x.custom ? (x.baseName || (x.variant && x.name.endsWith(` (${x.variant})`) ? x.name.slice(0, -x.variant.length - 3) : x.name)) : x.name, variant: x.variant || '', equip: x.equip, prim, kind: x.kind, unit: x.unit, link: x.link || '', sec: Object.entries(x.muscles).filter(([, w]) => w > 0 && w < 1).map(([m]) => m), ...draftFromFicha(fi || {}) });
   },
   exSave: async el => {
     readExFields(); const D = UI.sdraft; const ficha = fichaFromDraft(D);
-    if (D.id && !E.exInfo(ST, D.id).custom) { closeSheet(); await emit('EX_PREF', { exId: D.id, ficha }, { silent: true }); toast('Notas de técnica guardadas'); render(); return openSheet('ficha', { id: D.id }); }
+    // Cambiar la ficha invalida la revisión anterior: lo revisado era otro texto.
+    const prevFicha = D.id ? (E.exInfo(ST, D.id).custom ? E.exInfo(ST, D.id).ficha : ST.exPrefs[D.id]?.ficha) : null;
+    const fichaText = f => JSON.stringify([f?.desc || '', f?.setup || '', f?.steps || [], f?.errors || [], f?.tips || []]);
+    const resetReview = D.id && ST.exPrefs[D.id]?.fichaReview && fichaText(prevFicha) !== fichaText(ficha);
+    if (D.id && !E.exInfo(ST, D.id).custom) { closeSheet(); await emit('EX_PREF', { exId: D.id, ficha, ...(resetReview ? { fichaReview: null } : {}) }, { silent: true }); toast('Notas de técnica guardadas'); render(); return openSheet('ficha', { id: D.id }); }
     const name = (D.name || '').trim(); if (!name) return toast('Falta el nombre');
     if (!D.id) { const sims = L.similarExercises(E.allExercises(ST).filter(x => !x.archived), name + ' ' + (D.variant || '')); if (sims.length && !D.dupOk) { D.dupOk = true; renderSheet(); const b = $('#sheet [data-a=exSave]'); if (b) b.textContent = 'Crear igual'; toast('Hay ejercicios parecidos: revisalos o tocá Crear igual'); return; } }
     const muscles = { [D.prim]: 1, ...Object.fromEntries((D.sec || []).filter(m => m !== D.prim).map(m => [m, 0.5])) };
     const id = D.id || 'u_' + uid();
     const link = /^https?:\/\//.test((D.link || '').trim()) ? D.link.trim() : '';
+    if (resetReview) await emit('EX_PREF', { exId: id, fichaReview: null }, { silent: true });
     await emit('EXERCISE', { id, name: D.variant ? `${name} (${D.variant.trim()})` : name, baseName: name, variant: (D.variant || '').trim(), muscles, unit: D.unit, inc: D.unit === 'kg' ? 2.5 : 1, kind: D.kind, equip: D.equip, link, ficha, custom: true }, { silent: true });
     closeSheet(); toast(D.id ? 'Ejercicio actualizado: el historial se conserva' : 'Ejercicio creado'); openSheet('ficha', { id }); render();
   },

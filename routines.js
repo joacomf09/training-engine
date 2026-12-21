@@ -156,10 +156,27 @@ export function weekPreview(split, days) {
 export function comparable(a, b) {
   if (!a || !b || a.id === b.id) return false;
   if (a.dayId || b.dayId) return !!a.dayId && a.dayId === b.dayId;
-  if (a.templateId || b.templateId) return !!a.templateId && a.templateId === b.templateId;
+  // Misma rutina guardada Y mismos ejercicios efectivos (sin los omitidos, con los agregados):
+  // una rutina editada o una sesión muy cambiada no se compara con la versión anterior.
+  if (a.templateId || b.templateId) return !!a.templateId && a.templateId === b.templateId && sameExercises(a, b);
   if (!a.split || a.split !== b.split) return false;
-  const exs = s => (s.plan || []).map(i => i.ex).sort().join();
-  return !!exs(a) && exs(a) === exs(b);
+  return sameExercises(a, b);
+}
+export function effectiveExercises(s) {
+  const omitted = new Set(s?.layout?.omitted || []);
+  const base = (s?.plan || []).map((it, i) => omitted.has('i' + i) ? null : it.ex).filter(Boolean);
+  const extras = (s?.layout?.extras || []).filter(x => !omitted.has(x.slot)).map(x => x.ex);
+  return [...new Set([...base, ...extras])].sort();
+}
+const sameExercises = (a, b) => { const x = effectiveExercises(a).join(), y = effectiveExercises(b).join(); return !!x && x === y; };
+
+// Límites de una rutina editada a mano (los mismos que acepta el temporizador).
+export const ITEM_LIMITS = { sets: [1, 10], lo: [1, 50], hi: [1, 50], rir: [0, 4], rest: [15, 900] };
+export function validateItem(it) {
+  const errors = [], L = ITEM_LIMITS;
+  for (const k of Object.keys(L)) { const v = it[k]; if (!Number.isFinite(v) || !Number.isInteger(v) || v < L[k][0] || v > L[k][1]) errors.push(k); }
+  if (!errors.includes('lo') && !errors.includes('hi') && it.hi < it.lo) errors.push('hi');
+  return errors;
 }
 export function toSessionPlan(items, name) {
   return items.map(it => ({ ex: it.ex, sets: it.sets, lo: it.lo, hi: it.hi, rir: it.rir, rest: it.rest, note: it.note || '', why: it.why || name }));

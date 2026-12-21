@@ -44,8 +44,9 @@ export function createLookup({ base = WGER, fetchFn = (...a) => fetch(...a), tim
       const desc = stripHtml(pick.description);
       const steps = toSteps(pick.description);
       const notes = (pick.notes || []).map(n => stripHtml(n.comment || n)).filter(Boolean).slice(0, 4);
-      const author = pick.license_author || j.license_author || 'wger.de contributors';
-      const license = j.license?.short_name || pick.license?.short_name || 'CC-BY-SA 4.0';
+      // No se inventa una licencia ni un autor: si wger no los informa, queda dicho y hay que verificar.
+      const author = pick.license_author || j.license_author || null;
+      const license = j.license?.short_name || pick.license?.short_name || null;
       return {
         name: pick.name || '', lang,
         desc: steps.length > 1 ? steps[0] : desc.slice(0, 280),
@@ -54,7 +55,8 @@ export function createLookup({ base = WGER, fetchFn = (...a) => fetch(...a), tim
         equipment: (j.equipment || []).map(e => e.name).filter(Boolean),
         muscles: (j.muscles || []).map(m => m.name_en || m.name).filter(Boolean),
         source: `${base}/exercise/${id}/view-base`,
-        attribution: `${author} · ${license} · wger.de`,
+        attribution: `${author || 'autor no indicado'} · ${license || 'licencia no indicada: verificá en wger antes de usarla'} · wger.de`,
+        license, author, licenseUnknown: !license,
         fetchedAt: new Date().toISOString().slice(0, 10),
       };
     },
