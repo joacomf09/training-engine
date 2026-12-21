@@ -411,17 +411,18 @@ export function weekStart(s) { const d = parseYmd(s); const wd = (d.getDay() + 6
 // ---------- replay ----------
 export function replay(events) {
   const st = {
-    settings: { ...DEFAULT_SETTINGS }, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
+    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
-  const deleted = new Set(), seenSet = new Set(), edits = [];
+  const deleted = new Set(), seenSet = new Set(), edits = [], rests = new Map();
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   for (const ev of sorted) {
     const p = ev.payload || {};
     switch (ev.type) {
       case 'INIT': Object.assign(st.settings, p.settings || {}); break;
       case 'SETTINGS': Object.assign(st.settings, p); break;
+      case 'PREF': Object.assign(st.prefs, p); break;
       case 'EX_PREF': st.exPrefs[p.exId] = { ...(st.exPrefs[p.exId] || {}), ...p }; delete st.exPrefs[p.exId].exId; break;
       case 'EXERCISE': st.customEx[p.id] = p; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
@@ -451,6 +452,8 @@ export function replay(events) {
         break;
       }
       case 'SET_EDIT': edits.push({ ...p, ts: ev.ts }); break;
+      // Una medición por serie; terminar el descanso después del cero actualiza la misma medición.
+      case 'SET_REST': if (Number.isInteger(p.seconds) && p.seconds >= 0) rests.set(p.id, p.seconds); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;
       case 'BODY': st.bodies.push({ ...p, ts: ev.ts }); break;
       case 'WEIGHT': st.weights.push({ ...p, ts: ev.ts }); break;
@@ -462,6 +465,7 @@ export function replay(events) {
   const EDITABLE = ['load', 'reps', 'rir', 'warmup', 'drops', 'pain', 'exId', 'machine'];
   for (const e of edits) { const s = st.sets.find(x => x.id === e.id); if (!s) continue; for (const k of EDITABLE) if (k in e) s[k] = e[k]; s.edited = e.ts; }
   st.sets = st.sets.filter(s => !deleted.has(s.id) && !deleted.has(s.sessionId));
+  for (const s of st.sets) if (!s.warmup && rests.has(s.id)) s.restSeconds = rests.get(s.id);
   // Con un solo gimnasio configurado, una serie sin gimnasio es inequívoca.
   if ((st.settings.gyms || []).length <= 1) for (const s of st.sets) if (!s.gymId) s.gymId = (st.settings.gyms?.[0] || DEFAULT_GYM).id;
   for (const id of Object.keys(st.sessions)) if (deleted.has(id)) delete st.sessions[id];
@@ -506,12 +510,17 @@ export function orderedSessionItems(items, layout = {}) {
   const rank = new Map((layout.order || []).map((slot,i)=>[slot,i]));
   return [...items].sort((a,b)=>(rank.get(a.slot)??Infinity)-(rank.get(b.slot)??Infinity));
 }
+// Promedio histórico de descansos medidos por reloj; no inventa datos para series antiguas.
+export function restAverage(state, exId, from = '0000-01-01', to = '9999-12-31') {
+  const values = state.sets.filter(s => s.exId === exId && !s.warmup && s.date >= from && s.date <= to && Number.isInteger(s.restSeconds) && s.restSeconds >= 0).map(s => s.restSeconds);
+  return { count: values.length, seconds: values.length ? Math.round(values.reduce((a,b) => a+b,0)/values.length) : null };
+}
 export function sessionSets(state, sessionId) { return state.sets.filter(s => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq); }
 
 // ---------- series duras y conteo semanal ----------
 export function isHard(set, settings = DEFAULT_SETTINGS) {
   if (set.warmup) return false;
-  if (set.rir == null) return true; // sin RIR anotado se cuenta (el registro siempre lo pide)
+  if (set.rir == null) return true; // sin RIR anotado se cuenta como estimación de serie de trabajo
   return set.rir <= settings.hardRir;
 }
 
@@ -652,7 +661,12 @@ export function suggestion(state, exId, item = {}, opts = {}) {
   }
   const needed = Math.max(1, item.sets || 1);
   const allAtTop = last.sets.length >= needed && last.sets.every(s => (+s.load || 0) === top && +s.reps >= item.hi);
-  const minRir = Math.min(...last.sets.map(s => (s.rir == null ? target : +s.rir)));
+  const missingRir = last.sets.some(s => s.rir == null);
+  const minRir = Math.min(...last.sets.map(s => (s.rir == null ? -Infinity : +s.rir)));
+  if (allAtTop && missingRir) {
+    return out({ load: top, reps: item.hi, rir: target, kind: 'consolidar',
+      why: `Llegaste al tope de reps con ${fmt(top)}. Sin RIR completo no puedo confirmar margen para subir: mantené la carga o ajustala según tus sensaciones.` });
+  }
   if (allAtTop && minRir >= target) {
     const next = nextLoadUp(state, exId, top);
     const jump = top > 0 ? (next - top) / top : 0;
@@ -811,7 +825,27 @@ export function goalProgress(state, exId) {
 
 // ---------- integridad, CSV y verificación de respaldo (0.5.0) ----------
 export function stateCounts(state) {
-  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length };
+  return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length,
+    preferencias: Object.keys(state.prefs || {}).filter(k => !k.startsWith('_')).length, ajustesEjercicio: Object.keys(state.exPrefs || {}).length, gimnasios: (state.settings.gyms || []).length };
+}
+// 0.6.1: las preferencias de 0.6.0 vivían solo en localStorage (te.forza), fuera del respaldo.
+// Devuelve los eventos que las pasan al registro. Idempotente: solo copia claves que el registro no tiene,
+// y los descansos por ejercicio (rests → EX_PREF.rest) una única vez, sin pisar un descanso explícito.
+export function prefsMigration(state, ls) {
+  const src = ls && typeof ls === 'object' ? ls : {};
+  const { rests, ...rest } = src;
+  const have = state.prefs || {};
+  const patch = Object.fromEntries(Object.entries(rest).filter(([k, v]) => !k.startsWith('_') && have[k] === undefined && v !== undefined));
+  const first = !have._migratedLS;
+  const out = [];
+  if (first || Object.keys(patch).length) out.push(['PREF', { ...patch, ...(first ? { _migratedLS: true } : {}) }]);
+  if (first) for (const [exId, sec] of Object.entries(rests || {})) {
+    const v = Number(sec);
+    if (!(v >= 15 && v <= 900)) continue;
+    if (state.exPrefs?.[exId]?.rest != null) continue;
+    out.push(['EX_PREF', { exId, rest: v }]);
+  }
+  return out;
 }
 // Revisa un respaldo en una base temporal (replay en memoria) antes de reemplazar nada.
 export function verifyBackup(events) {
@@ -831,10 +865,10 @@ export function verifyBackup(events) {
 export function exportCSV(state) {
   const q = v => { const t = String(v ?? ''); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const gyms = Object.fromEntries(state.settings.gyms.map(g => [g.id, g.name]));
-  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina'].join(',')];
+  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina', 'descanso_segundos'].join(',')];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
     const se = state.sessions[s.sessionId];
-    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || ''].map(q).join(','));
+    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || '', s.restSeconds ?? ''].map(q).join(','));
   }
   return rows.join('\n') + '\n';
 }
@@ -864,7 +898,7 @@ export function parseBackup(text) {
 export function exportForAI(state, today) {
   const r = routine(state);
   const head = `Datos de FORZA al ${today}. Rutina activa: ${r ? r.name : 'ninguna'}. Fase: ${state.settings.phase || 's/d'}.
-Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Conteo fraccional: indirectas = ${state.settings.indirect}.
+Serie dura = RIR <= ${state.settings.hardRir}, sin calentamientos. Si falta RIR, se cuenta como estimación de serie de trabajo. Conteo fraccional: indirectas = ${state.settings.indirect}.
 Analizá progresión por ejercicio, volumen semanal por músculo y estancamientos. Separá lo demostrado de lo supuesto.`;
   const rows = ['fecha,ejercicio,carga,unidad,reps,rir,calentamiento,drops,molestia'];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {

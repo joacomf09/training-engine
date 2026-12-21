@@ -4,7 +4,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.6.4';
+export const APP_VERSION = '0.9.0';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -61,6 +61,8 @@ function openDB() {
 const tx = (mode, fn) => new Promise((res, rej) => { const t = db.transaction(STORE, mode); const s = t.objectStore(STORE); const out = fn(s); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abortada')); });
 const loadAll = () => tx('readonly', s => s.getAll());
 // La serie no figura como guardada hasta que la escritura local se confirma (oncomplete).
+// 0.6.1: las escrituras pasan por una cola y el número de orden se reserva DENTRO de la transacción,
+// leyendo la última clave guardada (también la de otra pestaña). add() nunca sobrescribe un evento.
 let writeQueue = Promise.resolve();
 const queued = fn => { const run = writeQueue.then(fn, fn); writeQueue = run.catch(() => {}); return run; };
 function appendTx(list) {
@@ -103,6 +105,8 @@ async function boot() {
   EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
   if (!EVENTS.length) await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
   ST = E.replay(EVENTS);
+  await migratePrefs();
+  if (ST.prefs.theme && ST.prefs.theme !== LS.get('theme')) { LS.set('theme', ST.prefs.theme); document.documentElement.dataset.theme = ST.prefs.theme; }
   try { navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // Recuperar sesión, temporizador y borrador al reabrir.
@@ -112,7 +116,7 @@ async function boot() {
     UI.screen = 'session';
     const d = LS.get('draft');
     if (d && d.sessionId === open.id && !(open.layout?.omitted || []).includes(d.slot)) { if (ST.sets.some(s=>s.id===d.setId) || (d.context && d.context !== E.currentKey(ST,d.exId))) initDraft(d.slot,d.exId);
-      else { UI.draft=d; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
+      else { UI.draft={ ...d, setId: 'T' + uid() }; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
   }
   render(); checkUpdate();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); keepAwake(); tick(); if (UI.tab === 'hoy' && !UI.screen) render(); } });
@@ -163,10 +167,21 @@ function restoreTimer() {
   if (Date.now() >= TM.end) TM.done = true;
 }
 function startRest(sec, ctx) {
-  Object.assign(TM, { total: sec, end: Date.now() + sec * 1000, done: false, mode: 'panel', ...ctx });
+  const startedAt = Date.now();
+  Object.assign(TM, { total: sec, end: startedAt + sec * 1000, startedAt, fromSetId: null, done: false, mode: 'panel', ...ctx });
   persistTimer();
 }
-function stopTimer() { TM.end = 0; TM.done = false; persistTimer(); }
+function stopTimer() { TM.end = 0; TM.done = false; TM.fromSetId = null; persistTimer(); }
+// Atribuir el descanso a la serie de trabajo que inició este reloj. Las aproximaciones
+// y los relojes abandonados no generan mediciones; nunca se estima a partir de la próxima serie.
+function recordRest(endAt) {
+  const { fromSetId: id, startedAt, sessionId } = TM;
+  if (!id || !Number.isFinite(startedAt) || !Number.isFinite(endAt) || !ST.sets.some(s => s.id === id && s.sessionId === sessionId && !s.warmup)) return Promise.resolve();
+  const seconds = Math.max(0, Math.round((endAt - startedAt) / 1000));
+  return emit('SET_REST', { id, seconds }, { silent: true }).then(() => {
+    document.querySelectorAll('[data-rest-average]').forEach(el => { el.textContent = restAverageText(el.dataset.restAverage); });
+  }).catch(() => toast('No se pudo guardar el tiempo de descanso'));
+}
 const timerOn = () => TM.end > 0;
 const left = () => Math.round((TM.end - Date.now()) / 1000);
 function ringSVG(frac) {
@@ -175,6 +190,15 @@ function ringSVG(frac) {
 }
 const timerFrac = () => Math.max(0, Math.min(1, left() / Math.max(1, TM.total)));
 const timerText = () => (TM.done ? mmss(0) : mmss(left()));
+// Señal visual breve y no modal: no interrumpe el registro, el sonido ni la vibración.
+function showRestBurst() {
+  const el = $('#rest-burst'); if (!el || document.hidden) return;
+  clearTimeout(showRestBurst.t);
+  el.hidden = true;
+  void el.offsetWidth; // reinicia la animación si se amplió el descanso y volvió a vencer
+  el.hidden = false;
+  showRestBurst.t = setTimeout(() => { el.hidden = true; }, 1500);
+}
 function tick() {
   // cronómetro de sesión
   const o = E.openSession(ST);
@@ -182,8 +206,8 @@ function tick() {
   if (!timerOn()) { document.body.classList.remove('countdown'); $('#float').className = ''; $('#full').className = ''; document.body.classList.remove('floating'); return; }
   const l = left();
   document.body.classList.toggle("countdown", l>0 && l<=5);
-  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado'); persistTimer(); render(); return; }
   if (l < -180) { stopTimer(); render(); return; }
+  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado. ¡Empieza ya!'); persistTimer(); recordRest(TM.end); render(); showRestBurst(); return; }
   const c = 2 * Math.PI * 54, frac = timerFrac();
   document.querySelectorAll('.ring .arc').forEach(a => a.setAttribute('stroke-dashoffset', (c * (1 - frac)).toFixed(1)));
   document.querySelectorAll('.ring .t').forEach(t => { t.textContent = timerText(); });
@@ -523,8 +547,9 @@ function initDraft(slot, exId) {
   exId = exId || remembered[open.id+'/'+slot] || done.at(-1)?.exId || it.ex;
   const context = E.currentKey(ST,exId);
   const cached = LS.get('drafts')?.[draftKey({sessionId:open.id,slot,exId,context})];
+  // El borrador recuperado recibe un id nuevo: otra pestaña puede tener la misma copia guardada.
   if (cached && !ST.sets.some(s=>s.id===cached.setId)) {
-    UI.draft=cached; saveDraft(); return;
+    UI.draft={ ...cached, setId: 'T' + uid() }; saveDraft(); return;
   }
   const lastSet = done.filter(s => s.exId === exId && !s.warmup && E.setKey(ST, s) === E.currentKey(ST, exId)).at(-1);
   const sug = E.suggestion(ST, exId, it, { excludeSession: open.id });
@@ -533,6 +558,18 @@ function initDraft(slot, exId) {
     : { load: sug.load ?? null, reps: sug.reps ?? it.lo ?? 10, rir: null };
   Object.assign(UI.draft, { setId: 'T' + uid(), sessionId: open.id, slot, exId, context: E.currentKey(ST, exId), warmup: !!it.warm && !lastSet, drops: [], pain: null, ignoreAdj: false });
   saveDraft();
+}
+// Tras corregir o borrar una serie: los borradores que habían heredado sus valores (sin tocarlos)
+// pasan a heredar de la última serie vigente. Lo que el usuario escribió a mano no se toca.
+function syncDrafts(old) {
+  if (!old) return;
+  const inherited = d => d && d.sessionId === old.sessionId && d.slot === old.slot && d.exId === old.exId && d.context === E.setKey(ST, old) && +d.load === +old.load && d.reps === old.reps;
+  const src = E.sessionSets(ST, old.sessionId).filter(s => s.slot === old.slot && s.exId === old.exId && !s.warmup && E.setKey(ST, s) === E.setKey(ST, old)).at(-1);
+  const fix = d => { if (!inherited(d)) return false; if (src) { d.load = +src.load || 0; d.reps = src.reps; } else { const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: d.sessionId }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } } return true; };
+  const bank = LS.get('drafts') || {}; let changed = false;
+  for (const k of Object.keys(bank)) if (fix(bank[k])) changed = true;
+  if (changed) LS.set('drafts', bank);
+  if (UI.draft && fix(UI.draft)) saveDraft();
 }
 function saveDraft() {
   const d=UI.draft;
@@ -543,7 +580,11 @@ function saveDraft() {
   LS.set('draftSlots',{...LS.get('draftSlots'),[d.sessionId+'/'+d.slot]:d.exId});
   LS.set('draft',d);
 }
-function restFor(exId, it) { if(prefs().rests?.[exId]) return prefs().rests[exId]; const x = E.exInfo(ST, exId); return x.rest || it?.rest || (x.kind === 'comp' ? ST.settings.restComp : ST.settings.restIso); }
+function restAverageText(exId) {
+  const r = E.restAverage(ST, exId);
+  return r.count ? 'Descanso promedio · ' + msShort(r.seconds) + ' (' + plural(r.count, 'descanso', 'descansos') + ')' : 'Descanso promedio · sin mediciones';
+}
+function restFor(exId, it) { const x = E.exInfo(ST, exId); return x.rest || it?.rest || (x.kind === 'comp' ? ST.settings.restComp : ST.settings.restIso); }
 function logCtx() {
   const d = UI.draft; const { open, items, it } = findItem(d.slot);
   const ex = E.exInfo(ST, d.exId);
@@ -552,6 +593,29 @@ function logCtx() {
   const sug = { ...E.suggestion(ST, d.exId, it, { excludeSession: open.id }), exId: d.exId };
   const intra = open.deload ? null : E.intraSuggestion(ST, d.exId, it, open.id);
   return { d, open, items, it, ex, done, work, sug, intra };
+}
+// Al alcanzar el objetivo, el borrador solo se muestra si fue solicitada otra serie.
+function planReached(c) { return c.it.sets > 0 && c.work.length >= c.it.sets; }
+function awaitingNext(c) { return planReached(c) && !c.d.extraSet; }
+function nextPendingItem(open, slot) {
+  const { items, sets } = sessionItems(open);
+  const pending = it => it && it.slot !== slot && !isOmitted(open, it.slot) && it.sets > 0 && sets.filter(s => s.slot === it.slot && !s.warmup).length < it.sets;
+  const partner = items.find(it => it.slot === partnerOf(open, slot));
+  if (pending(partner)) return partner;
+  const i = items.findIndex(it => it.slot === slot);
+  return [...items.slice(i + 1), ...items.slice(0, i < 0 ? 0 : i)].find(pending);
+}
+function completedExercise(c) {
+  const next = nextPendingItem(c.open, c.d.slot);
+  const { d, done, work, it } = c;
+  const nextId = next && ((LS.get('draftSlots') || {})[c.open.id + '/' + next.slot] || E.sessionSets(ST, c.open.id).filter(s => s.slot === next.slot).at(-1)?.exId || next.ex);
+  return `<section class="card"><h2 class="hi" style="margin-top:0" role="status">✓ Ejercicio completado</h2><p>${work.length} series de trabajo · objetivo ${it.sets}</p></section>
+    ${next ? `<p class="sub">Siguiente · <b>${esc(E.exInfo(ST, nextId).name)}</b></p>` : ''}
+    <div style="display:grid;gap:8px;margin:12px 0 16px">
+      <button class="btn primary block" style="min-height:var(--cta)" data-a="nextExercise">${next ? 'Siguiente ejercicio →' : 'Terminar sesión'}</button>
+      <button class="btn ghost block" style="font-size:.875rem" data-a="extraSet">+ Hacer una serie más</button>
+    </div>
+    ${done.length ? setsTable(c, false) : ''}`;
 }
 // Qué tarjeta va en lima: con ajuste entre series activo, ninguna; si no, el dato que cambia respecto de la sesión anterior.
 function calfDraft(c) {
@@ -590,13 +654,15 @@ function focusField(c) {
 function vLog() {
   const c = logCtx(); const { d, open, items, it, ex, done, work, sug, intra } = c;
   const tags = ssTags(open, items), partner = partnerOf(open, d.slot);
-  const nSet = work.length + 1, total = it.sets || 0;
+  const nSet = work.length + 1, total = it.sets || 0, complete = awaitingNext(c);
   const tl = E.exerciseTimeline(ST, d.exId).filter(x => x.sessionId !== open.id).slice(-8);
   const restPanelOn = timerOn() && TM.slot === d.slot && TM.mode === 'panel';
   const ctxs = E.contexts(ST, d.exId).filter(x => !x.current);
   const day = E.refDay(open.dayId);
   let h = `<div class="top"><button class="back" data-a="close" aria-label="Volver a la sesión">${ICON.back}${esc(day?.name || 'Sesión')}</button><span class="swclock sub" style="font-family:var(--disp);font-weight:700"></span></div>
-    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${d.warmup ? 'Aproximación' : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}${sug.painHold ? '<span class="pill sore">Sin aumentos: molestias</span>' : ''}</div></div>`;
+    <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${complete ? 'Series completadas' : d.warmup ? 'Aproximación' : nSet > total && total ? `Serie extra ${nSet}` : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}${sug.painHold ? '<span class="pill sore">Sin aumentos: molestias</span>' : ''}</div></div>`;
+  h += `<p class="tiny" data-rest-average="${esc(d.exId)}">${esc(restAverageText(d.exId))}</p>`;
+  if (complete) return h + completedExercise(c);
   if (restPanelOn) return h + restPanel(c) + setsTable(c) + `<div style="height:20px"></div>`;
   h += machineRow(d.exId);
   // gráfico contextual con degradado (cada punto = una sesión comparable)
@@ -617,9 +683,9 @@ function vLog() {
   h += controls(c, focusField(c)) + calfControls(c);
 
   // RIR objetivo vs real
-  h += `<div class="lbl"><span>RIR real <span class="tiny">(0 = fallo)</span></span><span>Objetivo <b>RIR ${d.warmup ? '—' : it.rir ?? 1}</b></span></div>
-    <div class="seg ${d.rir == null && UI.needRir ? 'need' : ''}" role="group" aria-label="Repeticiones en reserva">${[0, 1, 2, 3, 4].map(r => `<button data-a="rir" data-v="${r}" aria-pressed="${d.rir === r}" aria-label="RIR ${r === 4 ? '4 o más' : r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
-    ${d.rir == null && UI.needRir ? '<p class="err">Marcá el RIR real de esta serie.</p>' : ''}`;
+  h += `<div class="lbl"><span>RIR real <span class="tiny">· opcional (0 = fallo)</span></span><span>Objetivo <b>RIR ${d.warmup ? '—' : it.rir ?? 1}</b></span></div>
+    <div class="seg" role="group" aria-label="Repeticiones en reserva">${[0, 1, 2, 3, 4].map(r => `<button data-a="rir" data-v="${r}" aria-pressed="${d.rir === r}" aria-label="RIR ${r === 4 ? '4 o más' : r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
+`;
   if (done.length) h += `<details class="more" ${prefs().simple?'':'open'}><summary>Series registradas · ${done.length}</summary>${setsTable(c)}</details>`;
   // Más: opciones ocasionales con indicador si están activas
   const active = d.warmup || d.drops.length || d.pain;
@@ -638,22 +704,57 @@ function vLog() {
   <div class="dock">${calfDraft(c)?`<button class="btn primary block" data-a="saveSet" data-v="calf" ${UI.saving?'disabled':''}>Guardar superserie</button><button class="btn ghost block" data-a="saveSet" ${UI.saving?'disabled':''}>Guardar solo ${esc(ex.name)}</button>`:`<button class="btn primary block" data-a="saveSet" ${UI.saving?'disabled':''}>${UI.saving?'Guardando…':d.warmup?'Guardar aproximación':'Guardar serie '+nSet}</button>`}</div>`;
   return h;
 }
+function barBreakdown(ex, total) {
+  if (ex.equip !== 'barra' || ex.unit !== 'kg') return null;
+  const bar = E.activeGym(ST).bar;
+  const disks = total == null || total < bar ? null : Math.round((total - bar)*100)/100;
+  const side = disks == null ? '' : String(disks/2).replace('.', ',');
+  const label = total == null ? 'Ingresá el total o los kg por lado' : disks == null ?
+    'El total debe incluir la barra de ' + f(bar) + ' kg' :
+    '2 × ' + side + ' kg = ' + f(disks) + ' kg en discos';
+  return { bar, side, label };
+}
+function barPanel(b) {
+  if (!b) return '';
+  return `<div class="card tight" style="margin:8px 0">
+    <div class="row between wrap"><label style="font-weight:700">Por lado
+      <input data-side inputmode="decimal" aria-label="Kilos de discos por lado" value="${b.side}" placeholder="—" style="width:82px;min-height:44px;text-align:center;font-size:18px"> kg</label>
+      <button class="btn small" style="min-height:44px" data-a="editBar" aria-label="Editar barra de ${f(b.bar)} kg">Barra · ${f(b.bar)} kg ✎</button></div>
+    <div class="sub" data-breakdown aria-live="polite" style="text-align:center;margin-top:4px">${b.label}</div></div>`;
+}
+function syncBarPanel(source) {
+  const d = UI.draft, side = $('#app [data-side]'), total = $('#app input[data-f=load]');
+  if (!d || !side || !total) return;
+  if (source === side) {
+    const n = num(side.value);
+    total.value = n == null ? '' : f(2*n + E.activeGym(ST).bar);
+  }
+  const b = barBreakdown(E.exInfo(ST,d.exId), num(total.value));
+  if (!b) return;
+  if (source !== side) side.value = b.side;
+  $('#app [data-breakdown]').textContent = b.label;
+  const hint = $('#app [data-hint=load]');
+  const plates = b.side === '' ? null : E.platesPerSide(ST,d.exId,num(total.value));
+  if (hint) hint.textContent = !plates ? '' : plates.rest ? 'Faltan ' + f(plates.rest) + ' kg por lado' :
+    plates.plates.length ? 'Por lado: ' + plates.plates.map(f).join(' + ') : 'Barra sola';
+}
 function controls(c, focus) {
+  const b = barBreakdown(c.ex, c.d.load);
   const { d, ex } = c;
   const plates = d.load==null ? null : E.platesPerSide(ST, d.exId, d.load);
-  const perSide = ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
+  const perSide = b && b.side === '' ? '' : ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
   const stepL = Math.abs(E.stepLoad(ST, d.exId, d.load || 0, 1) - (d.load || 0));
   return `<div class="ctl">
-    <div class="vcard ${focus === 'load' ? 'focus' : ''}"><label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
+    <div class="vcard ${focus === 'load' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Total con barra</div>' : ''}<label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
       <div class="pm"><button data-hold="step" data-f="load" data-v="-1" aria-label="Bajar carga">−</button><button data-hold="step" data-f="load" data-v="1" aria-label="Subir carga ${f(stepL)} ${UNIT_LONG[ex.unit]}">+</button></div><div class="hint" data-hint="load">${esc(perSide)}</div></div>
-    <div class="vcard ${focus === 'reps' ? 'focus' : ''}"><label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
-      <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>`;
+    <div class="vcard ${focus === 'reps' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Repeticiones</div>' : ''}<label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
+      <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>${barPanel(b)}`;
 }
-function setsTable(c) {
+function setsTable(c, showDraft = true) {
   const { done, d, ex } = c;
   const rows = done.map((s, i) => { const pr = E.prsForSet(ST, s).length; const sx = s.exId !== d.exId ? E.exInfo(ST, s.exId).name + ' · ' : ''; return `<tr class="saved"><td><button data-a="editSet" data-v="${s.id}" aria-label="Corregir serie ${i + 1}">${s.warmup ? 'A' : done.filter(x => !x.warmup && x.seq <= s.seq).length}</button></td><td><button data-a="editSet" data-v="${s.id}">${esc(sx)}${s.machine ? esc("M" + s.machine + " · ") : ""}${f(s.load)}${s.unit !== ex.unit ? " " + esc(UNIT[s.unit]) : ""}${s.drops?.length ? `<span class="tiny"> +${s.drops.length}d</span>` : ''}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.reps}</button></td><td><button data-a="editSet" data-v="${s.id}">${s.rir == null ? '–' : s.rir === 4 ? '4+' : s.rir}</button></td><td class="ok">${pr ? '★' : '✓'}${s.pain ? '<span style="color:var(--sore)"> !</span>' : ''}</td></tr>`; }).join('');
   const cur = `<tr class="cur"><td>${d.warmup ? 'A' : c.work.length + 1}</td><td data-cur="load">${f(d.load)}</td><td data-cur="reps">${d.reps ?? '–'}</td><td>${d.rir == null ? '–' : d.rir === 4 ? '4+' : d.rir}</td><td></td></tr>`;
-  return `<table class="sets" aria-label="Series de esta sesión"><thead><tr><th>Serie</th><th>${esc(UNIT[ex.unit])}</th><th>Reps</th><th>RIR</th><th></th></tr></thead><tbody>${rows}${timerOn() && TM.slot === d.slot && TM.mode === 'panel' ? '' : cur}</tbody></table>${done.length ? '<p class="tiny" style="text-align:center">Tocá una fila guardada para corregirla.</p>' : ''}`;
+  return `<table class="sets" aria-label="Series de esta sesión"><thead><tr><th>Serie</th><th>${esc(UNIT[ex.unit])}</th><th>Reps</th><th>RIR</th><th></th></tr></thead><tbody>${rows}${!showDraft || (timerOn() && TM.slot === d.slot && TM.mode === 'panel') ? '' : cur}</tbody></table>${done.length ? '<p class="tiny" style="text-align:center">Tocá una fila guardada para corregirla.</p>' : ''}`;
 }
 function restPanel(c) {
   const { d, work, ex } = c;
@@ -693,6 +794,7 @@ function refreshDraftView() {
   }
   const ex = E.exInfo(ST, d.exId), plates = d.load==null ? null : E.platesPerSide(ST, d.exId, d.load);
   document.querySelectorAll('[data-hint=load]').forEach(i => { i.textContent = ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : ''; });
+  syncBarPanel();
   saveDraft();
 }
 function stepDraft(field, dir) {
@@ -790,7 +892,7 @@ function sheetEditSet() {
   const s = UI.sdraft;
   return `${sheetHead('Corregir serie')}<p class="sub">${esc(E.exInfo(ST, s.exId).name)} · ${fdate(s.date)}. El descanso en curso no se modifica.</p>
     <div class="grid2"><label class="field"><span class="tiny">Carga (${esc(UNIT[s.unit] || 'kg')})</span><input data-s="load" inputmode="decimal" value="${f(s.load)}"></label><label class="field"><span class="tiny">Repeticiones</span><input data-s="reps" inputmode="numeric" value="${s.reps ?? ''}"></label></div>
-    <div class="lbl"><span>RIR real</span></div><div class="seg">${[0, 1, 2, 3, 4].map(r => `<button data-a="editRir" data-v="${r}" aria-pressed="${s.rir === r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
+    <div class="lbl"><span>RIR real · opcional</span></div><div class="seg">${[0, 1, 2, 3, 4].map(r => `<button data-a="editRir" data-v="${r}" aria-pressed="${s.rir === r}">${r === 4 ? '4+' : r}</button>`).join('')}</div>
     <div class="chips" style="margin-top:10px"><button class="chip s" data-a="editWarm" aria-pressed="${!!s.warmup}">Es calentamiento</button>${PAIN.map(([k, l]) => `<button class="chip s" data-a="editPain" data-v="${k}" aria-pressed="${s.pain === k}">${l}</button>`).join('')}</div>
     <div class="dock"><button class="btn primary block" data-a="saveEdit">Guardar corrección</button><button class="btn block ghost danger" style="margin-top:6px" data-a="delSet" data-v="${s.id}">Borrar serie</button></div>`;
 }
@@ -827,7 +929,7 @@ function sheetGymEdit() {
   for (const x of E.allExercises(ST)) { const m = Object.entries(x.muscles).find(([, w]) => w >= 1)?.[0] || 'otros'; (byGroup[m] = byGroup[m] || []).push(x); }
   return `${sheetHead(g.isNew ? 'Nuevo gimnasio' : 'Gimnasio')}
   <label class="field"><span class="tiny">Nombre</span><input data-g="name" value="${esc(g.name)}"></label>
-  <div class="grid2"><label class="field"><span class="tiny">Barra olímpica (kg)</span><input data-g="bar" inputmode="decimal" value="${f(g.bar)}"></label><label class="field"><span class="tiny">Barra Smith (kg, 0 = solo discos)</span><input data-g="smithBar" inputmode="decimal" value="${f(g.smithBar)}"></label>
+  <div class="grid2"><label class="field"><span class="tiny">Barra olímpica (kg) · se conserva el total</span><input data-g="bar" inputmode="decimal" value="${f(g.bar)}"></label><label class="field"><span class="tiny">Barra Smith (kg, 0 = solo discos)</span><input data-g="smithBar" inputmode="decimal" value="${f(g.smithBar)}"></label>
   <label class="field"><span class="tiny">Paso de máquinas (kg)</span><input data-g="machineStep" inputmode="decimal" value="${f(g.machineStep)}"></label><label class="field"><span class="tiny">Paso de poleas (kg)</span><input data-g="cableStep" inputmode="decimal" value="${f(g.cableStep)}"></label></div>
   <label class="field"><span class="tiny">Discos (kg, separados por coma)</span><input data-g="plates" value="${esc(g.plates.join(', '))}"></label>
   <label class="field"><span class="tiny">Mancuernas (desde-hasta:paso, separados por coma)</span><input data-g="dumbbells" value="${esc(g.dumbbells)}"></label>
@@ -854,8 +956,10 @@ function sheetExport() {
 }
 function sheetConfirmImport() {
   const v = UI.sdraft.verify, cur = E.stateCounts(ST);
+  const fewer = v.counts && cur.series > (v.counts.series || 0);
   const rows = Object.keys(cur).map(k => `<tr><td>${k}</td><td class="num">${cur[k]}</td><td class="num"><b>${v.counts?.[k] ?? '–'}</b></td></tr>`).join('');
   return `${sheetHead('Revisar respaldo')}${v.ok ? `<p>El respaldo se reconstruyó bien en una base temporal (${v.events} eventos). Si lo restaurás, <b>reemplaza todo</b> lo de este teléfono.</p>` : `<p class="err">${esc(v.errors.join('. '))}</p>`}
+    ${fewer ? `<p class="err">El respaldo tiene menos series (${v.counts.series}) que este teléfono (${cur.series}). Guardá lo actual antes de reemplazar.</p>` : ''}
     <table class="t"><tr><th></th><th>Ahora</th><th>Respaldo</th></tr>${rows}</table>
     ${v.ok ? `<button class="btn block" style="margin-top:10px" data-a="export" data-v="full">Primero guardar lo actual</button><button class="btn primary block" style="margin-top:8px" data-a="doImport">Reemplazar por el respaldo</button>` : ''}<button class="btn block ghost" style="margin-top:8px" data-a="closeSheet">Cancelar</button>`;
 }
@@ -915,7 +1019,7 @@ function vSemana() {
   else {
     h += `<div class="card">${E.MUSCLES.filter(([m]) => w.frac[m] > 0).sort((a, b) => w.frac[b[0]] - w.frac[a[0]]).map(([m, n]) => vbarRow(n, w.frac[m], S, `data-a="weekMuscle" data-v="${m}"`)).join('')}
       ${E.MUSCLES.some(([m]) => !w.frac[m]) ? `<p class="tiny" style="margin-top:8px">Sin series: ${esc(E.MUSCLES.filter(([m]) => !w.frac[m]).map(x => x[1]).join(', '))}.</p>` : ''}</div>
-    <p class="tiny">Series duras (RIR ≤ ${S.hardRir}, sin aproximación); una indirecta vale ${f(S.indirect)}; un drop set cuenta una vez. Marcas en ${S.rangeWork} y ${S.rangeHigh}: entre ${S.rangeLow} y ${S.rangeWork} es zona límite (gris → ámbar), de ${S.rangeWork} a ${S.rangeHigh} el rango de trabajo (lima), más de ${S.rangeHigh} alto (rojo). Tocá un músculo para ver qué ejercicios sumaron.</p>`;
+    <p class="tiny">Series duras (RIR ≤ ${S.hardRir}, sin aproximación; si falta RIR se estima como serie de trabajo); una indirecta vale ${f(S.indirect)}; un drop set cuenta una vez. Marcas en ${S.rangeWork} y ${S.rangeHigh}: entre ${S.rangeLow} y ${S.rangeWork} es zona límite (gris → ámbar), de ${S.rangeWork} a ${S.rangeHigh} el rango de trabajo (lima), más de ${S.rangeHigh} alto (rojo). Tocá un músculo para ver qué ejercicios sumaron.</p>`;
   }
   const hist = E.weekHistory(ST, 8, ws);
   h += `<h2>Natación</h2><div class="card"><div class="stats"><div class="stat"><b>${sw.count}</b><span>${sw.count === 1 ? 'nado' : 'nados'}</span></div><div class="stat"><b>${sw.minutes}</b><span>minutos</span></div><div class="stat"><b>${sw.meters || '–'}</b><span>metros</span></div></div>
@@ -961,6 +1065,8 @@ function progEjercicios() {
   const all = E.exerciseTimeline(ST, P.ex), tl = all.filter(x => x.date >= from);
   let h = `<label class="field"><select class="big" data-a="progExSel" aria-label="Ejercicio">${trained.map(x => `<option value="${x.id}" ${x.id === P.ex ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
   h += machineRow(P.ex, true);
+  const avg = E.restAverage(ST, P.ex, from, t);
+  h += `<div class="card tight"><div class="kicker">Descanso promedio · período</div><b class="num">${avg.count ? msShort(avg.seconds) : '—'}</b><p class="tiny">${avg.count ? plural(avg.count, 'descanso medido', 'descansos medidos') : 'Sin descansos medidos todavía'}</p></div>`;
   const ctxs = E.contexts(ST, P.ex).filter(x => !x.current);
   if (ctxs.length) h += `<p class="tiny">Se muestran solo las series en ${esc(UNIT_LONG[ex.unit])}${E.gymBound(ST, P.ex) ? ` en ${esc(E.activeGym(ST).name)}` : ''}. Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} en otro contexto que no se comparan.</p>`;
   if (!tl.length) return h + `<div class="card empty">Sin sesiones de ${esc(ex.name)} en este período.</div>`;
@@ -1124,13 +1230,24 @@ function nextLabelAfter(open, slot, exId) {
   const done = sets.filter(s => s.slot === slot && !s.warmup).length;
   const name = E.exInfo(ST, exId).name;
   if (it && done < (it.sets || 0)) return `${name} · serie ${done + 1} de ${it.sets}`;
-  const nxt = items.find(x => !isOmitted(open,x.slot) && sets.filter(s => s.slot === x.slot && !s.warmup).length < (x.sets || 0));
+  const nxt = nextPendingItem(open, slot);
   return nxt ? `Siguiente: ${E.exInfo(ST, nxt.ex).name}` : 'Último ejercicio hecho';
 }
 function goLog(slot, exId) { UI.tab="hoy"; initDraft(slot, exId); UI.slot = slot; UI.screen = 'log'; UI.needRir = false; UI.moreOpen = false; window.scrollTo(0, 0); render(); }
 
-const prefs=()=>LS.get('forza')||{};
-const savePref=patch=>LS.set('forza',{...prefs(),...patch});
+// 0.6.1: las preferencias viven en el registro de eventos (PREF) y entran al respaldo.
+// te.forza queda como copia espejo para arrancar y para volver a 0.6.0 sin perder ajustes.
+// Una vez migrado, el registro es la única fuente: no se mezclan ausencias con el espejo local.
+const prefs=()=>{ if (ST?.prefs?._migratedLS) return ST.prefs; const { rests, ...ls } = LS.get('forza') || {}; return { ...ls, ...(ST?.prefs || {}) }; };
+const mirrorPrefs=()=>{ LS.set('forza', Object.fromEntries(Object.entries(ST.prefs).filter(([k]) => !k.startsWith('_')))); const t = ST.prefs.theme || 'dark'; LS.set('theme', t); document.documentElement.dataset.theme = t; };
+const savePref=patch=>{ LS.set('forza',{...(LS.get('forza')||{}),...patch}); return emit('PREF',patch,{silent:true}); };
+async function migratePrefs(){
+  const ls=LS.get('forza'); const evs=E.prefsMigration(ST, ls); if(!evs.length) return;
+  try { await emitMany(evs,{silent:true}); } catch { return; }
+  // Copia intacta del original antes de quitarle los descansos ya migrados.
+  if(ls && !LS.get('forza.bak061')) LS.set('forza.bak061', ls);
+  if(ls?.rests && ST.prefs._migratedLS){ const { rests, ...keep } = ls; LS.set('forza', keep); }
+}
 function optionsView(profile){
   const p=prefs();
   if(profile) return `<section class="card"><h2>Perfil local</h2>
@@ -1141,8 +1258,8 @@ function optionsView(profile){
   <button class="btn" data-a="ajTab" data-v="equipo">Mi gimnasio</button></section>`;
   const switches = items=>items.map(([key,title])=>`<label class="pref">${title}<input type="checkbox" data-a="switchPref" data-v="${key}" ${p[key]?'checked':''}></label>`).join('');
   return `<section class="card"><h3>Entrenamiento</h3>${switches([['simple','Registro compacto'],['silent','Silenciar el descanso'],['noVibration','Desactivar vibración'],['sleep','Permitir bloqueo de pantalla'],['still','Reducir animaciones']])}
-  <p class="tiny">El sonido, la vibración y la pantalla activa dependen del dispositivo. Los ajustes de 15 s se recuerdan por ejercicio.</p>
-  <button class="btn" data-a="resetTimes">Restablecer ajustes de 15 s</button></section>
+  <p class="tiny">El sonido, la vibración y la pantalla activa dependen del dispositivo. ±15 s cambia solo el descanso en curso; el descanso por defecto de cada ejercicio se elige en el registro, en Más opciones.</p>
+  <button class="btn" data-a="resetTimes">Restablecer descansos por ejercicio</button></section>
   <section class="card"><h3>Personalizar Hoy</h3>${switches([['hideWeek','Ocultar resumen semanal'],['hideSwim','Ocultar natación'],['hideRecovery','Ocultar recuperación'],['hideRecords','Ocultar récords']])}</section>`;
 }
 function calendar(){
@@ -1215,14 +1332,14 @@ function finishCard(id){
 }
 
 const A = {
-  guideSeen:()=>{savePref({guideSeen:true});render();},
+  guideSeen:async()=>{await savePref({guideSeen:true});render();},
   calendarDay: el=>{UI.calendarDate=el.dataset.v;render();},
   monthStep: el=>{const first=(UI.month||today()).slice(0,7)+'-01';UI.month=E.addDays(first,+el.dataset.v>0?32:-1);UI.calendarDate=null;render();},
   viewDay: el=>openSheet('session',{id:el.dataset.v}),
   compareMode: el=>{UI.compare=el.value;render();},
-  resetTimes: ()=>{savePref({rests:{}});toast('Ajustes restablecidos');},
-  switchPref: el=>{
-    savePref({[el.dataset.v]:el.checked});
+  resetTimes: async()=>{ const ids=Object.keys(ST.exPrefs).filter(id=>ST.exPrefs[id].rest!=null); if(ids.length) await emitMany(ids.map(exId=>['EX_PREF',{exId,rest:null}]),{silent:true}); toast('Descansos restablecidos');},
+  switchPref: async el=>{
+    await savePref({[el.dataset.v]:el.checked});
     if(el.dataset.v==='sleep'){if(el.checked)lock?.release().catch(()=>{});else keepAwake();}
     render();
   },
@@ -1265,8 +1382,8 @@ const A = {
   close: () => { readDraftInputs(); UI.screen = 'session'; window.scrollTo(0, 0); render(); },
   closeSheet: () => closeSheet(),
   step: () => {},
-  rir: el => { readDraftInputs(); UI.draft.rir = +el.dataset.v; UI.needRir = false; saveDraft(); render(); },
-  useWarm: el => { readDraftInputs(); Object.assign(UI.draft, { load: +el.dataset.l, reps: +el.dataset.r, warmup: true, rir: 4 }); saveDraft(); render(); },
+  rir: el => { readDraftInputs(); UI.draft.rir = UI.draft.rir === +el.dataset.v ? null : +el.dataset.v; UI.needRir = false; saveDraft(); render(); },
+  useWarm: el => { readDraftInputs(); Object.assign(UI.draft, { load: +el.dataset.l, reps: +el.dataset.r, warmup: true, rir: null }); saveDraft(); render(); },
   toggleWarm: () => { readDraftInputs(); UI.draft.warmup = !UI.draft.warmup; saveDraft(); render(); },
   addDrop: () => { readDraftInputs(); const d = UI.draft; const prev = d.drops.at(-1)?.load ?? d.load; d.drops.push({ load: E.nearestLoad(ST, d.exId, prev * 0.75), reps: null }); saveDraft(); render(); },
   pain: el => { readDraftInputs(); UI.draft.pain = UI.draft.pain === el.dataset.v ? null : el.dataset.v; saveDraft(); render(); },
@@ -1275,6 +1392,22 @@ const A = {
   ignoreAdj: () => { readDraftInputs(); UI.draft.ignoreAdj = true; saveDraft(); render(); },
   useAlt: () => { readDraftInputs(); const c = logCtx(); if (c.sug.alt) Object.assign(UI.draft, { load: c.sug.alt.load, reps: c.sug.alt.reps }); saveDraft(); render(); },
   calfLink: el=>{readDraftInputs();const a=calfDraft(logCtx());if(!a?.linkable)return;UI.draft.calf.linked=el.checked;if(el.checked)UI.draft.calf.load=UI.draft.load;saveDraft();render();},
+  nextExercise: () => {
+    if (UI.saving || !UI.draft || !E.openSession(ST)) return;
+    const c = logCtx(); if (!awaitingNext(c)) return;
+    const next = nextPendingItem(c.open, c.d.slot);
+    if (TM.slot === c.d.slot) stopTimer();
+    if (next) goLog(next.slot);
+    else { UI.screen = 'session'; window.scrollTo(0, 0); render(); A.endSheet(); }
+  },
+  extraSet: () => {
+    if (UI.saving || !UI.draft || !E.openSession(ST)) return;
+    const c = logCtx(); if (!awaitingNext(c)) return;
+    if (TM.slot === c.d.slot) stopTimer();
+    c.d.extraSet = true;
+    c.d.warmup = false;
+    saveDraft(); UI.moreOpen = false; window.scrollTo(0, 0); render();
+  },
   saveSet: async el => {
     if (UI.saving) return; // bloqueo de doble envío
     ensureAudio(); readDraftInputs();
@@ -1285,17 +1418,19 @@ const A = {
     if (d.context && d.context !== E.currentKey(ST, d.exId)) {
       initDraft(d.slot, d.exId); render(); return toast('Cambió el equipo. Revisá los valores antes de guardar.');
     }
+    if (awaitingNext(logCtx())) return render();
     if (invalidSet(d)) return toast(invalidSet(d));
-    if (d.rir == null && !d.warmup) { UI.needRir = true; render(); return toast('Marcá el RIR real'); }
     const calf=el?.dataset?.v==='calf'?calfDraft(logCtx()):null;
     if(el?.dataset?.v==='calf'&&!calf)return toast('Revisá la superserie antes de guardar');
     if(calf&&invalidSet(calf))return toast('Pantorrillas: '+invalidSet(calf));
+    const breakdown = barBreakdown(E.exInfo(ST,d.exId),d.load);
+    if (breakdown && d.load < breakdown.bar) return toast(breakdown.label);
     const drops = d.drops.filter(x => x.load != null && x.reps > 0);
     const ex = E.exInfo(ST, d.exId);
     const id = d.setId;
     UI.saving = true; render();
     try {
-      const payload = { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : d.rir, warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym };
+      const payload = { id, sessionId: open.id, date: open.date, slot: d.slot, exId: d.exId, load: d.load ?? 0, reps: d.reps, rir: d.warmup ? (d.rir ?? 4) : (d.rir ?? null), warmup: !!d.warmup, drops, pain: d.pain, unit: ex.unit, machine: E.machineFor(ST, d.exId), gymId: open.gymId || ST.settings.activeGym };
       const list=[['SET',payload]];
       if(calf)list.push(['SET',{id:calf.setId,sessionId:open.id,date:open.date,slot:calf.slot,exId:'gemelos',load:calf.load,reps:calf.reps,rir:null,warmup:false,drops:[],pain:null,unit:E.exInfo(ST,'gemelos').unit,machine:E.machineFor(ST,'gemelos'),gymId:payload.gymId}]);
       await emitMany(list,{silent:true});
@@ -1305,26 +1440,30 @@ const A = {
     const prs = saved ? E.prsForSet(ST, saved) : [];
     const wasWarm = d.warmup;
     // nuevo borrador para la próxima serie (los valores se conservan)
-    Object.assign(d, { setId: 'T' + uid(), drops: [], pain: null, rir: null, ignoreAdj: false });
+    Object.assign(d, { setId: 'T' + uid(), drops: [], pain: null, rir: null, ignoreAdj: false, extraSet: false });
     if (wasWarm) { d.warmup = false; const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: open.id }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } }
     if(calf)d.calf.setId='T'+uid();
     saveDraft();
     const undo = { a: 'undoSet', v: calf?id+','+calf.setId:id, label: 'Deshacer' };
     if(calf)toast('Superserie guardada: 2 ejercicios','',undo); else if (prs.length) toast('★ Récord de ' + prs.map(p => PR_LABEL[p.type]).join(', '), 'pr', undo); else toast('Serie guardada', '', undo);
+    if (awaitingNext(logCtx())) {
+      stopTimer(); window.scrollTo(0, 0); render(); return;
+    }
     const partner = partnerOf(open, d.slot);
     if (partner && !wasWarm && !calf && !calfDraft(logCtx())) {
       const sets = E.sessionSets(ST, open.id);
       const mine = sets.filter(s => s.slot === d.slot && !s.warmup).length, theirs = sets.filter(s => s.slot === partner && !s.warmup).length;
-      if (theirs < mine && (sets.filter(s=>s.slot===partner&&!s.warmup).length < (findItem(partner).it.sets||3))) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
+      if (theirs < mine && theirs < (findItem(partner).it.sets || 3)) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
     }
     const { it } = findItem(d.slot);
-    startRest(wasWarm ? 60 : restFor(d.exId, it), { label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
+    startRest(wasWarm ? 60 : restFor(d.exId, it), { fromSetId: wasWarm ? null : id, label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
     render();
   },
   undoSet: async el => {
     const ids=el.dataset.v.split(','); const s=ST.sets.find(x=>x.id===ids[0]); if(!s)return;
     await emitMany(ids.filter(id=>ST.sets.some(x=>x.id===id)).map(id=>['DEL',{id}]),{silent:true});
-    if (UI.draft && UI.draft.slot === s.slot && UI.draft.exId===s.exId && E.currentKey(ST,s.exId)===E.setKey(ST,s)) Object.assign(UI.draft, { load: +s.load || 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup });
+    if (UI.draft && UI.draft.slot === s.slot && UI.draft.exId===s.exId && E.currentKey(ST,s.exId)===E.setKey(ST,s)) Object.assign(UI.draft, { load: +s.load || 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, drops: (s.drops || []).map(x => ({ ...x })), pain: s.pain || null });
+    if (UI.draft?.slot === s.slot && UI.draft.sessionId === s.sessionId && E.openSession(ST)?.id === s.sessionId) UI.draft.extraSet = planReached(logCtx());
     if (TM.slot === s.slot) stopTimer();
     saveDraft(); $('#toast').className = 'toast'; render(); toast('Serie deshecha');
   },
@@ -1333,13 +1472,14 @@ const A = {
     const total=Math.max(15,Math.min(900,TM.total+delta));
     TM.end=Math.max(Date.now(),TM.end)+(total-TM.total)*1000;
     TM.total=total;
-    if(TM.exId) savePref({rests:{...prefs().rests,[TM.exId]:total}}); if (TM.end > Date.now()) TM.done = false; persistTimer(); tick(); },
-  tSkip: () => { readDraftInputs(); const wasFull = TM.mode === 'full'; stopTimer(); $('#full').className = ''; if (UI.draft && UI.screen !== 'log' && !wasFull) { /* desde la barra flotante */ } render(); },
+    // ±15 s afecta solo al descanso en curso: no cambia el valor por defecto del ejercicio.
+    if (TM.end > Date.now()) TM.done = false; persistTimer(); tick(); },
+  tSkip: () => { readDraftInputs(); const measured = timerOn() ? recordRest(Date.now()) : Promise.resolve(); stopTimer(); $('#full').className = ''; render(); return measured; },
   tFull: () => { readDraftInputs(); TM.mode = 'full'; persistTimer(); $('#full').className = ''; tick(); },
   tMin: () => { TM.mode = 'panel'; persistTimer(); $('#full').className = ''; render(); },
   tFloat: () => { readDraftInputs(); TM.mode = 'float'; persistTimer(); $('#full').className = ''; render(); },
   tOpen: () => { TM.mode = 'panel'; persistTimer(); if (UI.draft?.slot !== TM.slot) goLog(TM.slot); else { UI.tab = 'hoy'; UI.screen = 'log'; UI.slot = TM.slot; render(); } window.scrollTo(0, 0); },
-  restSet: async el => { readDraftInputs(); savePref({rests:{...prefs().rests,[UI.draft.exId]:+el.dataset.v}}); await emit('EX_PREF', { exId: UI.draft.exId, rest: +el.dataset.v }); },
+  restSet: async el => { readDraftInputs(); await emit('EX_PREF', { exId: UI.draft.exId, rest: +el.dataset.v }); },
   super: async el => { readDraftInputs(); const o = E.openSession(ST); await emit('SUPERSET', { sessionId: o.id, a: UI.draft.slot, b: el.dataset.v }); toast('Superserie armada'); },
   unsuper: async el => { readDraftInputs(); const o = E.openSession(ST); await emit('SUPERSET', { sessionId: o.id, a: UI.draft.slot, b: el.dataset.v, off: true }); },
   exNote: el => emit('EX_PREF', { exId: el.dataset.v, note: el.value }, { silent: true }),
@@ -1370,11 +1510,11 @@ const A = {
     initDraft(slot, exId); render(); toast('Unidad cambiada: el historial anterior queda aparte');
   },
   editSet: el => { readDraftInputs(); const s = ST.sets.find(x => x.id === el.dataset.v); if (s) openSheet('editSet', JSON.parse(JSON.stringify(s))); },
-  editRir: el => { readSheetFields(); UI.sdraft.rir = +el.dataset.v; renderSheet(); },
+  editRir: el => { readSheetFields(); UI.sdraft.rir = UI.sdraft.rir === +el.dataset.v ? null : +el.dataset.v; renderSheet(); },
   editWarm: () => { readSheetFields(); UI.sdraft.warmup = !UI.sdraft.warmup; renderSheet(); },
   editPain: el => { readSheetFields(); UI.sdraft.pain = UI.sdraft.pain === el.dataset.v ? null : el.dataset.v; renderSheet(); },
-  saveEdit: async () => { readSheetFields(); const s = UI.sdraft; if (invalidSet(s)) return toast(invalidSet(s)); closeSheet(); await emit('SET_EDIT', { id: s.id, load: s.load ?? 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, pain: s.pain || null }); toast('Serie corregida: récords recalculados'); },
-  delSet: async el => { if (!armed(el, 'Tocá otra vez para borrar')) return; closeSheet(); await emit('DEL', { id: el.dataset.v }); toast('Serie borrada'); },
+  saveEdit: async () => { readSheetFields(); const s = UI.sdraft; if (invalidSet(s)) return toast(invalidSet(s)); const old = ST.sets.find(x => x.id === s.id); closeSheet(); await emit('SET_EDIT', { id: s.id, load: s.load ?? 0, reps: s.reps, rir: s.rir, warmup: !!s.warmup, pain: s.pain || null }); syncDrafts(old); toast('Serie corregida: récords recalculados'); },
+  delSet: async el => { if (!armed(el, 'Tocá otra vez para borrar')) return; const old = ST.sets.find(x => x.id === el.dataset.v); closeSheet(); await emit('DEL', { id: el.dataset.v }); syncDrafts(old); toast('Serie borrada'); },
   del: el => { UI.pick = UI.pick.filter(x => x !== el.dataset.v); emit('DEL', { id: el.dataset.v }); },
   pickerAdd: () => openSheet('picker', { mode: 'add' }),
   pickerSwap: () => { readDraftInputs(); openSheet('picker', { mode: 'swap', from: UI.draft.exId }); },
@@ -1438,15 +1578,17 @@ const A = {
   priority: el => { const p = new Set(ST.settings.priorities || []); p.has(el.dataset.v) ? p.delete(el.dataset.v) : p.add(el.dataset.v); setSettings({ priorities: [...p] }); },
   minutes: el => setSettings({ sessionMinutes: +el.dataset.v }),
   restDef: el => setSettings({ [el.dataset.v]: +el.value }),
-  theme: el => { LS.set('theme', el.dataset.v); document.documentElement.dataset.theme = el.dataset.v; render(); },
+  theme: async el => { LS.set('theme', el.dataset.v); document.documentElement.dataset.theme = el.dataset.v; await savePref({ theme: el.dataset.v }); render(); },
   ajTab: el => { UI.ajustes = el.dataset.v; render(); },
   gymSheet: () => openSheet('gymPick', {}),
   gymActive: async el => { if (E.openSession(ST)?.gymId && E.openSession(ST).gymId !== el.dataset.v) return toast('Terminá la sesión antes de cambiar de gimnasio'); const was = UI.sheet; await setSettings({ activeGym: el.dataset.v }); if (was === 'gymPick') closeSheet(); toast('Gimnasio: ' + E.activeGym(ST).name); },
+  editBar: () => { readDraftInputs(); A.gymEdit({dataset:{v:E.activeGym(ST).id}}); },
   gymEdit: el => { const g = ST.settings.gyms.find(x => x.id === el.dataset.v); openSheet('gymEdit', g ? JSON.parse(JSON.stringify(g)) : { ...JSON.parse(JSON.stringify(E.DEFAULT_GYM)), id: 'g' + uid(), name: 'Otro gimnasio', isNew: true }); },
   gymSave: async () => {
     const g = UI.sdraft; const v = k => $(`#sheet [data-g=${k}]`)?.value;
     const out = { id: g.id, name: (v('name') || '').trim() || 'Gimnasio', bar: num(v('bar')) ?? 20, smithBar: num(v('smithBar')) ?? 0, machineStep: num(v('machineStep')) || 5, cableStep: num(v('cableStep')) || 2.5,
       plates: String(v('plates') || '').split(',').map(num).filter(x => x > 0).sort((a, b) => b - a), dumbbells: v('dumbbells') || '', unavailable: [...document.querySelectorAll('#sheet [data-un]')].filter(x => x.checked).map(x => x.dataset.un) };
+    if (num(v('bar')) == null) return toast('Revisá el peso de la barra');
     if (!out.plates.length) return toast('Faltan los discos');
     const gyms = ST.settings.gyms.filter(x => x.id !== g.id).concat(out);
     closeSheet(); await setSettings({ gyms, ...(g.isNew && !E.openSession(ST) ? { activeGym: g.id } : {}) }); toast('Gimnasio guardado');
@@ -1473,7 +1615,11 @@ const A = {
   importBackup: async el => { try { const evs = E.parseBackup(await readFile(el)); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e.message || 'Archivo inválido'); } finally { el.value = ''; } },
   doImport: async () => {
     const ev = UI.sdraft?.events, expect = UI.sdraft?.verify?.counts; closeSheet(); if (!ev) return;
-    await replaceAll(ev); UI.screen = null; UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); stopTimer(); render();
+    try { await replaceAll(ev); } catch { EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq); ST = E.replay(EVENTS); render(); return toast('No se importó nada: tus datos siguen como estaban', 'pr'); }
+    // Importar es explícito: las preferencias del respaldo reemplazan las del teléfono. No se migra el espejo anterior.
+    if (!ST.prefs._migratedLS) { try { await emit('PREF', { _migratedLS: true }, { silent: true }); } catch {} }
+    mirrorPrefs();
+    UI.screen = null; UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); stopTimer(); render();
     const got = E.stateCounts(ST);
     toast(JSON.stringify(got) === JSON.stringify(expect) ? 'Respaldo restaurado y verificado' : 'Restaurado, pero los recuentos no coinciden: revisá', JSON.stringify(got) === JSON.stringify(expect) ? '' : 'pr');
   },
@@ -1558,7 +1704,9 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   if(e.target.id==='reveal') { $('#sheet .compare').style.setProperty('--cut',e.target.value+'%'); return; }
   if (e.target.matches('[data-a=pickQ]')) A.pickQ(e.target);
-  else if (e.target.matches('#app input[data-f]')) readDraftInputs();
+  else if (e.target.matches('#app [data-side], #app input[data-f=load]')) {
+    syncBarPanel(e.target); readDraftInputs();
+  } else if (e.target.matches('#app input[data-f]')) readDraftInputs();
 });
 // − / +: un toque cambia un paso; mantener pulsado repite. Teclado (Enter/Espacio) también funciona.
 let holdT = null, holdI = null;
@@ -1575,6 +1723,6 @@ document.addEventListener('keydown', e => {
   if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); readDraftInputs(); stepDraft(b.dataset.f, +b.dataset.v); }
   if (e.key === 'Escape' && UI.sheet) closeSheet();
 });
-document.addEventListener('focusin', e => { if (e.target.matches('#app input[data-f]')) e.target.select?.(); });
+document.addEventListener('focusin', e => { if (e.target.matches('#app input[data-f], #app [data-side]')) e.target.select?.(); });
 
 boot();

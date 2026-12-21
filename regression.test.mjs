@@ -1,0 +1,247 @@
+// Regresiones de la auditoría de Codex (21 dic 2026, 09:38) sobre la app real con almacenamiento simulado.
+// 1) dos escrituras simultáneas no comparten número de orden; 2) importar no mezcla preferencias;
+// 3) corregir o borrar una serie actualiza el borrador heredado y respeta lo escrito a mano;
+// 4) deshacer recupera drops y molestia.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as E from './engine.js';
+import * as M from './mobile.js';
+import * as charts from './charts.js';
+import { muscleMap } from './body.js';
+
+// IndexedDB mínima: transacciones serializadas, cursor hacia atrás, add() que falla con clave repetida.
+function fakeDB() {
+  const rows = new Map(); let chain = Promise.resolve();
+  const db = {
+    rows,
+    transaction() {
+      const t = {}; const ops = [];
+      const store = {
+        openCursor() { const r = {}; ops.push(() => { const keys = [...rows.keys()].sort((a, b) => b - a); r.result = keys.length ? { key: keys[0] } : null; r.onsuccess?.(); }); return r; },
+        add(e) { ops.push(() => { if (rows.has(e.seq)) throw Object.assign(new Error('ConstraintError'), { name: 'ConstraintError' }); rows.set(e.seq, structuredClone(e)); }); },
+        put(e) { ops.push(() => rows.set(e.seq, structuredClone(e))); },
+        clear() { ops.push(() => rows.clear()); },
+        getAll() { const r = {}; ops.push(() => { r.result = [...rows.values()].map(x => structuredClone(x)); }); return r; },
+      };
+      t.objectStore = () => store;
+      chain = chain.then(async () => {
+        await null; const snapshot = new Map(rows);
+        try { while (ops.length) { ops.shift()(); await null; } t.oncomplete?.(); }
+        catch (e) { rows.clear(); for (const [k, v] of snapshot) rows.set(k, v); t.error = e; t.onerror?.(); t.onabort?.(); }
+      });
+      return t;
+    },
+  };
+  return db;
+}
+
+const source = readFileSync(new URL('./app.js', import.meta.url), 'utf8').replace(/^import .*$/gm, '').replace('export const APP_VERSION', 'const APP_VERSION').split("document.addEventListener('click'")[0];
+const values = new Map();
+const localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, String(v)), removeItem: k => values.delete(k) };
+const db0 = fakeDB();
+const elStub = () => ({ className: '', innerHTML: '', textContent: '', dataset: {}, value: '' });
+const data = { ...M, ...charts, muscleMap, createCloud: () => ({ configured: false }), E, localStorage, assert, db0, structuredClone,
+  document: { querySelector: () => elStub(), querySelectorAll: () => [], addEventListener() {}, documentElement: { dataset: {} }, body: { classList: { toggle() {} } } },
+  window: { addEventListener() {}, scrollTo() {} }, navigator: {}, history: { replaceState() {} }, location: { hash: '', pathname: '/' } };
+
+await new Function(...Object.keys(data), source + `return (async () => {
+  const realTick = tick;
+  db = db0; render = renderSheet = tick = () => {}; toast = () => {};
+  const L = k => JSON.parse(localStorage.getItem('te.' + k) || 'null');
+  const open = () => indexedDBRows();
+  const indexedDBRows = () => [...db0.rows.values()].sort((a, b) => a.seq - b.seq);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const date = today(), dayId = E.nextRefDay(ST), plan = E.planDay(ST, dayId, date).items;
+  await emit('SESSION_START', { id: 'demo', dayId, date, plan, gymId: 'g1' }, { silent: true });
+
+  // ---------- 1. escrituras simultáneas ----------
+  goLog('i0'); Object.assign(UI.draft, { load: 72.5, rir: 1, reps: 10, warmup: false }); saveDraft();
+  await Promise.all([A.exNote({ dataset: { v: UI.draft.exId }, value: 'nota' }), A.saveSet()]);
+  const seqs = indexedDBRows().map(e => e.seq);
+  assert.equal(new Set(seqs).size, seqs.length, '1: cada evento guardado tiene número de orden propio');
+  assert.deepEqual(EVENTS.map(e => e.seq), seqs, '1: memoria igual a lo guardado');
+  assert.ok(indexedDBRows().some(e => e.type === 'EX_PREF' && e.payload.note === 'nota') && indexedDBRows().some(e => e.type === 'SET'), '1: se guardaron las dos');
+  assert.equal(E.verifyBackup(indexedDBRows()).ok, true, '1: respaldo válido');
+  // Otra pestaña escribe sin que esta lo sepa: la próxima escritura toma el número siguiente y reconcilia.
+  const other = Math.max(...seqs) + 1;
+  db0.rows.set(other, { seq: other, id: 'x', ts: new Date().toISOString(), type: 'WEIGHT', payload: { id: 'P1', date, kg: 80 }, v: 1 });
+  await emit('WEIGHT', { id: 'P2', date, kg: 81 }, { silent: true });
+  assert.equal(db0.rows.size, new Set(indexedDBRows().map(e => e.seq)).size);
+  assert.equal(ST.weights.length, 2, '1: la escritura de la otra pestaña no se pierde ni se pisa');
+  assert.deepEqual(EVENTS.map(e => e.seq), indexedDBRows().map(e => e.seq));
+  // add() no sobrescribe: un número repetido aborta la transacción entera.
+  await assert.rejects(new Promise((res, rej) => { const t = db0.transaction(); t.objectStore().add({ seq: other }); t.oncomplete = res; t.onabort = () => rej(t.error); }), /Constraint/);
+
+  // ---------- 3. corregir y borrar actualiza el borrador heredado ----------
+  A.tSkip?.();
+  const s1 = ST.sets.find(s => s.load === 72.5);
+  assert.equal(UI.draft.load, 72.5, '3: el borrador heredó 72,5');
+  UI.sdraft = { ...s1, load: 62.5 }; readSheetFields = () => {}; closeSheet = () => {};
+  await A.saveEdit();
+  assert.equal(ST.sets.find(s => s.id === s1.id).load, 62.5);
+  assert.equal(UI.draft.load, 62.5, '3: tras corregir, la próxima carga sale de la serie corregida');
+  goLog('i1'); goLog('i0');
+  assert.equal(UI.draft.load, 62.5, '3: también al volver de otro ejercicio');
+  UI.draft.reps = 7; saveDraft();
+  UI.sdraft = { ...ST.sets.find(s => s.id === s1.id), load: 60 }; await A.saveEdit();
+  assert.equal(UI.draft.reps, 7, '3: lo escrito a mano no se toca');
+  Object.assign(UI.draft, { load: 57.5, reps: 10, rir: 1 }); saveDraft(); await A.saveSet();
+  const s2 = ST.sets.at(-1); assert.equal(UI.draft.load, 57.5);
+  armed = () => true; await A.delSet({ dataset: { v: s2.id } });
+  assert.equal(UI.draft.load, 60, '3: al borrar la serie de la que heredaba, el borrador vuelve a la serie anterior vigente');
+  assert.equal(UI.draft.reps, 10);
+
+  // ---------- 4. deshacer conserva drops y molestia ----------
+  goLog('i0'); Object.assign(UI.draft, { load: 50, reps: 8, rir: 0, warmup: false, drops: [{ load: 40, reps: 4 }], pain: 'rodilla' }); saveDraft();
+  await A.saveSet();
+  const last = ST.sets.at(-1); assert.deepEqual(last.drops, [{ load: 40, reps: 4 }]);
+  await A.undoSet({ dataset: { v: last.id } });
+  assert.deepEqual(UI.draft.drops, [{ load: 40, reps: 4 }], '4: deshacer recupera los drops');
+  assert.equal(UI.draft.pain, 'rodilla', '4: deshacer recupera la molestia');
+
+  // ---------- 2. importar no mezcla preferencias ----------
+  localStorage.setItem('te.forza', JSON.stringify({ kg: '91', name: 'A' })); localStorage.setItem('te.theme', JSON.stringify('light'));
+  await emit('PREF', { _migratedLS: true, kg: '91', name: 'A', theme: 'light' }, { silent: true });
+  const imported = [
+    { seq: 1, id: 'i1', ts: '2027-01-01T10:00:00Z', type: 'INIT', payload: { settings: E.DEFAULT_SETTINGS }, v: 1 },
+    { seq: 2, id: 'i2', ts: '2027-01-01T10:00:00Z', type: 'PREF', payload: { _migratedLS: true, name: 'B' }, v: 1 },
+    { seq: 3, id: 'i3', ts: '2027-01-01T10:00:00Z', type: 'EX_PREF', payload: { exId: 'prensa', rest: 120 }, v: 1 },
+  ];
+  UI.sdraft = { events: imported, verify: E.verifyBackup(imported) }; await A.doImport();
+  assert.equal(prefs().name, 'B'); assert.equal(prefs().kg, undefined, '2: el perfil importado no recibe la meta del anterior');
+  assert.deepEqual(L('forza'), { name: 'B' }, '2: el espejo local pasa a ser el importado');
+  assert.equal(L('theme'), 'dark', '2: sin tema en el respaldo vuelve al tema por defecto, no al anterior');
+  assert.equal(E.exInfo(ST, 'prensa').rest, 120);
+  // Reiniciar la app: la migración no vuelve a traer nada del perfil anterior.
+  await migratePrefs(); assert.equal(prefs().kg, undefined);
+  // Respaldo viejo (sin PREF): reemplaza y no hereda el perfil del teléfono.
+  localStorage.setItem('te.forza', JSON.stringify({ kg: '91', name: 'A' }));
+  const old = imported.filter(e => e.type !== 'PREF');
+  UI.sdraft = { events: old, verify: E.verifyBackup(old) }; await A.doImport();
+  assert.equal(prefs().name, undefined); assert.equal(prefs().kg, undefined, '2: un respaldo de 0.6.0 no hereda el perfil previo');
+  await migratePrefs(); assert.equal(prefs().kg, undefined, '2: ni al reiniciar');
+  // Si la escritura falla, no se toca nada: ni datos ni espejo.
+  const before = indexedDBRows().length, mirror = localStorage.getItem('te.forza');
+  const bad = [...imported, { ...imported[0] }];
+  UI.sdraft = { events: bad, verify: E.verifyBackup(bad) }; await A.doImport();
+  assert.equal(indexedDBRows().length, before, '2: importación fallida no cambia el registro');
+  assert.equal(localStorage.getItem('te.forza'), mirror, '2: ni el espejo');
+  // RIR opcional: omitirlo guarda la serie y restaura el valor nulo, sin inventar un 0.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  await emit('SESSION_START', { id: 'sin-rir', dayId, date, plan, gymId: 'g1' }, { silent: true });
+  goLog('i0'); Object.assign(UI.draft, { load: 60, reps: 8, rir: null, warmup: false }); saveDraft();
+  let n=ST.sets.length;
+  await A.saveSet();
+  assert.equal(ST.sets.length, n+1, 'RIR no impide guardar');
+  assert.equal(ST.sets.at(-1).rir, null);
+  assert.equal(UI.draft.rir, null);
+  assert.ok(timerOn(), 'inicia descanso normalmente');
+  let saved=E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS,APP_VERSION))));
+  assert.equal(saved.sets.at(-1).rir, null, 'el respaldo conserva RIR desconocido');
+  A.rir({dataset:{v:'0'}}); assert.equal(UI.draft.rir, 0);
+  A.rir({dataset:{v:'0'}}); assert.equal(UI.draft.rir, null, 'repetir toque quita la selección');
+  A.rir({dataset:{v:'0'}}); await A.saveSet();
+  assert.equal(ST.sets.at(-1).rir, 0, 'fallo real se guarda como 0');
+  UI.sdraft = {...ST.sets.at(-1)};
+  A.editRir({dataset:{v:'0'}}); await A.saveEdit();
+  assert.equal(ST.sets.at(-1).rir, null, 'edición permite dejar RIR vacío');
+
+  // Plan completado: solo cuenta trabajo; el usuario elige avanzar o sumar una serie.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  // Día sin gemelos (desde 0.6.4 los días de pierna emparejan prensa con gemelos y el avance prioriza al compañero).
+  const flowDay = 'd2';
+  const shortPlan = E.planDay(ST, flowDay, date).items.slice(0,3).map(x => ({...x, sets: 1, warm: false}));
+  assert.equal(shortPlan.length, 3);
+  await emit('SESSION_START', { id: 'flujo', dayId: flowDay, date, plan: shortPlan, gymId: 'g1' }, { silent: true });
+  goLog('i0');
+  Object.assign(UI.draft, {load: 60,reps: 8,rir: null,warmup: true}); await A.saveSet();
+  assert.ok(!awaitingNext(logCtx()), 'aproximación no completa el objetivo');
+  A.tSkip();
+  Object.assign(UI.draft, {load: 60,reps: 8,rir: null,warmup: false}); await A.saveSet();
+  assert.ok(awaitingNext(logCtx()));
+  assert.ok(!timerOn(), 'sin descanso obligatorio al completar');
+  let view = vLog();
+  assert.match(view, /Siguiente ejercicio/);
+  assert.match(view, /Hacer una serie más/);
+  assert.doesNotMatch(view, /data-a="saveSet"|class="cur"/);
+  let count = ST.sets.length;
+  await A.saveSet(); assert.equal(ST.sets.length,count,'sin envío accidental de serie extra');
+  A.extraSet(); assert.ok(!awaitingNext(logCtx()));
+  assert.match(vLog(), /Guardar serie 2|Guardar solo /, 'serie extra disponible (con gemelos en superserie desde 0.6.4 el botón es Guardar solo …)');
+  goLog('i0'); assert.equal(UI.draft.extraSet,true,'la elección de extra sobrevive recuperar el borrador');
+  await A.saveSet(); assert.ok(awaitingNext(logCtx())); assert.equal(ST.sets.length,count+1);
+  assert.match(vLog(), /Siguiente ejercicio/);
+  await A.undoSet({dataset:{v:ST.sets.at(-1).id}});
+  assert.equal(UI.draft.extraSet,true,'deshacer extra recupera modo de edición');
+  await A.saveSet(); assert.ok(awaitingNext(logCtx()));
+  A.nextExercise(); assert.equal(UI.draft.slot,'i1'); assert.equal(UI.screen,'log');
+  assert.equal(logCtx().work.length,0);
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  A.nextExercise(); assert.equal(UI.draft.slot,'i2');
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  assert.match(vLog(), /Terminar sesión/);
+  let endOpened=false; A.endSheet=()=>{endOpened=true};
+  A.nextExercise(); assert.ok(endOpened); assert.equal(UI.screen,'session');
+  assert.ok(E.openSession(ST),'se abre resumen, no cierra sin confirmación');
+  // Superseries y ejercicios pendientes anteriores: avanzar sin forzar otra serie.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  await emit('SESSION_START', { id: 'superserie', dayId: flowDay, date, plan: shortPlan, gymId: 'g1' }, { silent: true });
+  await emit('SUPERSET',{sessionId:'superserie',a:'i1',b:'i2'},{silent:true});
+  goLog('i1'); Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  A.nextExercise(); assert.equal(UI.draft.slot,'i2','prioriza compañero pendiente');
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  A.nextExercise(); assert.equal(UI.draft.slot,'i0','vuelve a pendientes anteriores');
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  assert.equal(nextPendingItem(E.openSession(ST),'i0'),undefined,'no propone ejercicios completos');
+  console.log('OK: flujo de ejercicio completado, serie extra, último ejercicio y superserie');
+
+  // Aviso de descanso: un único disparo al vencer, nunca al saltar manualmente.
+  const burst = {hidden:true, offsetWidth:1};
+  const query = document.querySelector;
+  document.querySelector = s => s === '#rest-burst' ? burst : query(s);
+  document.body.classList.remove = () => {};
+  UI.screen='log'; UI.slot='i0';
+  startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
+  TM.end=Date.now()-2;
+  realTick(); assert.equal(TM.done,true); assert.equal(burst.hidden,false,'animación al cero');
+  const burstTimer = showRestBurst.t;
+  realTick(); assert.equal(showRestBurst.t,burstTimer,'no se repite por tick');
+  await new Promise(resolve=>setTimeout(resolve,1550));
+  assert.equal(burst.hidden,true,'desaparece a los 1,5 s');
+  realTick(); assert.equal(burst.hidden,true,'no reaparece al permanecer en cero');
+  startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
+  A.tSkip(); realTick(); assert.equal(burst.hidden,true,'saltar no dispara aviso');
+  console.log('OK: aviso visual al vencer descanso, una vez y sin disparar al saltarlo');
+
+  // Descansos medidos: adelantado, vencimiento, ajuste posterior, aislamiento por ejercicio y restauración.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const restPlan = plan.slice(0, 2).map(x => ({...x, sets: 4, warm: false}));
+  await emit('SESSION_START', { id: 'descansos', dayId, date, plan: restPlan, gymId: 'g1' }, { silent: true });
+  goLog('i0'); const restEx = UI.draft.exId;
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  TM.startedAt = Date.now()-45000; await A.tSkip();
+  assert.equal(ST.sets.at(-1).restSeconds,45);
+  assert.deepEqual(E.restAverage(ST,restEx),{count:1,seconds:45});
+  await A.saveSet();
+  TM.end=Date.now()-1; TM.startedAt=TM.end-90000; realTick(); await writeQueue;
+  assert.deepEqual(E.restAverage(ST,restEx),{count:2,seconds:68});
+  TM.startedAt=Date.now()-105000; await A.tSkip();
+  assert.deepEqual(E.restAverage(ST,restEx),{count:2,seconds:75},'actualiza, no duplica el mismo descanso');
+  const beforeRest=E.restAverage(ST,restEx);
+  goLog('i1'); const otherEx=UI.draft.exId;
+  Object.assign(UI.draft,{load:60,reps:8,warmup:true}); await A.saveSet();
+  TM.startedAt=Date.now()-20000; await A.tSkip();
+  assert.equal(E.restAverage(ST,otherEx).seconds,null,'aproximación no cuenta');
+  assert.deepEqual(E.restAverage(ST,restEx),beforeRest);
+  await A.undoSet({dataset:{v:ST.sets.find(s=>s.exId===restEx&&s.restSeconds===105).id}});
+  assert.deepEqual(E.restAverage(ST,restEx),{count:1,seconds:45},'deshacer quita su descanso');
+  const restored=E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS,APP_VERSION))));
+  assert.deepEqual(E.restAverage(restored,restEx),{count:1,seconds:45},'sobrevive respaldo');
+  assert.match(E.exportCSV(restored),/descanso_segundos/);
+  console.log('OK: promedio de descanso por ejercicio, anticipado, vencido, sin duplicados y respaldo');
+  console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
+})()`)(...Object.values(data));
