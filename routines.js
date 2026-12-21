@@ -80,20 +80,42 @@ export function generateWorkout(state, split, opts = {}) {
     used.add(x.id);
     items.push(itemFor(state, x, goal, opts, `${MUSCLE_LABEL[slot.m]}${slot.kind === 'comp' ? ' · multiarticular' : ''}`));
   }
-  const fitted = fitToTime(state, items, opts.minutes);
+  const fitted = fitToTime(state, items, opts.minutes, opts.priorities || []);
   if (fitted.cut) warnings.push(`Para entrar en ${opts.minutes} min se recortaron ${fitted.cut}.`);
+  if (fitted.kept.length) warnings.push(`Se conservó el trabajo directo de ${fitted.kept.map(m => MUSCLE_LABEL[m] || m).join(', ')} por ser prioridad.`);
+  for (const m of priorityGaps(state, fitted.items, opts.priorities || [])) if (slots.some(s => s.m === m)) warnings.push(`${MUSCLE_LABEL[m] || m} es prioridad pero no quedó ejercicio directo: agregalo.`);
   if (opts.minutes && estimateMinutes(fitted.items, state) > opts.minutes) warnings.push(`Aun recortada dura unos ${estimateMinutes(fitted.items, state)} min.`);
   return { split, name: sp.name, goal, items: fitted.items, minutes: estimateMinutes(fitted.items, state), warnings };
 }
 // Recorta para el tiempo: primero series de aislamiento, después de multiarticulares (mínimo 2 cada uno),
-// y solo entonces quita los últimos ejercicios (mínimo 3).
-export function fitToTime(state, items, minutes) {
-  if (!minutes) return { items, cut: '' };
-  let out = items.map(x => ({ ...x })); const cuts = [];
-  for (const comp of [false, true]) for (let i = out.length - 1; i >= 0 && estimateMinutes(out, state) > minutes; i--) if ((exInfo(state, out[i].ex).kind === 'comp') === comp && out[i].sets > 2) { out[i].sets--; cuts.push('series'); }
-  while (out.length > 3 && estimateMinutes(out, state) > minutes) { cuts.push('ejercicios'); out.pop(); }
+// y solo entonces quita ejercicios (mínimo 3), empezando por el final.
+// Prioridades: nunca se quita el último ejercicio directo de un músculo prioritario. Si no entra sin sacrificarlo,
+// no se quita y se avisa; la prioridad manda sobre el tiempo.
+export function priorityCoverage(state, items, priorities = []) {
+  return Object.fromEntries(priorities.map(m => [m, items.filter(it => (exInfo(state, it.ex).muscles[m] || 0) >= 1).length]));
+}
+export function priorityGaps(state, items, priorities = []) {
+  return Object.entries(priorityCoverage(state, items, priorities)).filter(([, n]) => !n).map(([m]) => m);
+}
+export function fitToTime(state, items, minutes, priorities = []) {
+  if (!minutes) return { items, cut: '', kept: [] };
+  let out = items.map(x => ({ ...x })); const cuts = []; const kept = new Set();
+  const isPri = it => priorities.some(m => (exInfo(state, it.ex).muscles[m] || 0) >= 1);
+  for (const comp of [false, true]) for (let i = out.length - 1; i >= 0 && estimateMinutes(out, state) > minutes; i--) {
+    const it = out[i];
+    if ((exInfo(state, it.ex).kind === 'comp') !== comp || it.sets <= 2) continue;
+    if (isPri(it) && it.sets <= 3) continue; // la prioridad conserva su serie extra hasta el final
+    it.sets--; cuts.push('series');
+  }
+  const lastDirect = (i) => priorities.filter(m => (exInfo(state, out[i].ex).muscles[m] || 0) >= 1 && out.filter(x => (exInfo(state, x.ex).muscles[m] || 0) >= 1).length === 1);
+  while (out.length > 3 && estimateMinutes(out, state) > minutes) {
+    let i = out.length - 1;
+    while (i >= 0 && lastDirect(i).length) { lastDirect(i).forEach(m => kept.add(m)); i--; }
+    if (i < 0) break;
+    out.splice(i, 1); cuts.push('ejercicios');
+  }
   const n = cuts.filter(c => c === 'ejercicios').length, s = cuts.filter(c => c === 'series').length;
-  return { items: out, cut: [s && `${s} serie${s > 1 ? 's' : ''}`, n && `${n} ejercicio${n > 1 ? 's' : ''}`].filter(Boolean).join(' y ') };
+  return { items: out, cut: [s && `${s} serie${s > 1 ? 's' : ''}`, n && `${n} ejercicio${n > 1 ? 's' : ''}`].filter(Boolean).join(' y '), kept: [...kept] };
 }
 // Cambia un solo ejercicio por la siguiente mejor opción para el mismo músculo, sin tocar el resto.
 export function regenerateItem(state, items, index, opts = {}) {
@@ -129,6 +151,16 @@ export function weekPreview(split, days) {
 }
 
 // Convierte una rutina guardada en el plan congelado de una sesión (copia: editarla hoy no cambia la plantilla).
+// Dos sesiones se comparan solo si son equivalentes: mismo día de Cayo, misma rutina guardada,
+// o (sin rutina guardada) misma división con los mismos ejercicios. Sesiones libres: no se comparan.
+export function comparable(a, b) {
+  if (!a || !b || a.id === b.id) return false;
+  if (a.dayId || b.dayId) return !!a.dayId && a.dayId === b.dayId;
+  if (a.templateId || b.templateId) return !!a.templateId && a.templateId === b.templateId;
+  if (!a.split || a.split !== b.split) return false;
+  const exs = s => (s.plan || []).map(i => i.ex).sort().join();
+  return !!exs(a) && exs(a) === exs(b);
+}
 export function toSessionPlan(items, name) {
   return items.map(it => ({ ex: it.ex, sets: it.sets, lo: it.lo, hi: it.hi, rir: it.rir, rest: it.rest, note: it.note || '', why: it.why || name }));
 }

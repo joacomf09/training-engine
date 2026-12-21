@@ -85,9 +85,36 @@ await p2.click('.list [data-a=ficha] >> nth=0'); await w(p2); await p2.click('#s
 await p2.fill('#sheet [data-n=tips]', 'Asiento en posición 4'); await p2.click('#sheet [data-a=exSave]'); await w(p2);
 R.notasCatalogo = /Asiento en posición 4/.test(await p2.locator('#sheet').innerText());
 await p2.click('#sheet button[data-a=closeSheet]').catch(() => {});
+// 6b. Ficha propuesta automáticamente (wger simulado: solo se comprueba qué se envía y cómo se usa)
+const wgerCalls = [];
+await ctx.route('https://wger.de/**', r => { const u = new URL(r.request().url()); wgerCalls.push(u.pathname + u.search);
+  const body = u.pathname.includes('/search/') ? { suggestions: [{ value: 'Remo en T', data: { id: 9, base_id: 101, category: 'Espalda' } }] }
+    : { license: { short_name: 'CC-BY-SA 4' }, translations: [{ language: 7, name: 'Remo en T', description: '<p>Colocate sobre la barra con las rodillas flexionadas.</p><p>Tirá hacia el pecho con la espalda recta.</p>', license_author: 'autor' }] };
+  r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } }); });
+await p2.click('button[data-a=exNew] >> nth=0'); await w(p2);
+await p2.fill('#sheet [data-n=name]', 'Remo en T'); await p2.click('#sheet [data-a=exLookup]'); await w(p2, 500);
+await p2.click('#sheet [data-a=exLookupPick]'); await w(p2, 500);
+R.propuestaCargada = (await p2.inputValue('#sheet [data-n=desc]')).startsWith('Colocate') && /Propuesta automática/.test(await p2.locator('#sheet').innerText());
+R.wgerSoloTermino = wgerCalls.length === 2 && wgerCalls[0] === '/api/v2/exercise/search/?language=es,en&term=Remo%20en%20T';
+await p2.click('#sheet [data-a=exSave]'); await w(p2); if (await p2.locator('#sheet [data-a=exSave]').isVisible().catch(() => false)) { await p2.click('#sheet [data-a=exSave]'); await w(p2); }
+const auto = Object.values((await st(p2)).customEx).find(x => /Remo en T/.test(x.name));
+R.fichaAutomatica = auto?.ficha?.status === 'Propuesta automática: revisar' && /CC-BY-SA/.test(auto.ficha.attribution) && /wger\.de\/exercise\/101/.test(auto.ficha.source);
+R.fichaMuestraAtribucion = /autor · CC-BY-SA 4 · wger\.de/.test(await p2.locator('#sheet').innerText());
+await p2.click('#sheet [data-a=fichaReview]'); await w(p2);
+R.marcarRevisada = /Revisada por Joaquín/.test(await p2.locator('#sheet').innerText());
+await p2.click('#sheet button[data-a=closeSheet]').catch(() => {});
+R.coberturaVisible = /Fichas: \d+ de \d+ · revisadas 1/.test(await text(p2));
+// Prioridad: Upper de 35 min con tríceps prioritario conserva tríceps
+await back(p2); await p2.click('nav [data-v=hoy]'); await w(p2);
+await p2.click('[data-a=prepOpen]:not([data-v])'); await w(p2); await p2.click('[data-a=prepMode][data-v=today]'); await w(p2);
+if (await p2.locator('[data-a=prepBack]').isVisible().catch(() => false)) { await p2.click('[data-a=prepBack]'); await w(p2); }
+await p2.click('[data-a=prepSplit][data-v=upper]'); await p2.click('details.more summary'); await p2.click('[data-a=prepMin][data-v="35"]'); await p2.click('[data-a=prepPri][data-v=triceps]');
+await p2.click('[data-a=prepGen]'); await w(p2);
+R.prioridadTricepsEnPantalla = /Tríceps/.test((await p2.locator('[data-a=ficha]').allInnerTexts()).join(' ') + (await text(p2)).match(/Se conservó[^.]*\./)?.[0]);
+await p2.click('[data-a=prepClose]'); await w(p2);
 // 7. Sin conexión
 await ctx.setOffline(true); await p2.reload(); await w(p2, 1200);
-await p2.click('[data-a=libOpen]'); await w(p2); await p2.click('.list [data-a=ficha] >> nth=3'); await w(p2);
+await back(p2); await p2.click('nav [data-v=hoy]').catch(() => {}); await w(p2); await p2.click('[data-a=libOpen]'); await w(p2); await p2.click('.list [data-a=ficha] >> nth=3'); await w(p2);
 R.fichaSinConexion = /Ejecución/.test(await p2.locator('#sheet').innerText());
 await p2.click('#sheet button[data-a=closeSheet]'); await back(p2); await p2.click('nav [data-v=hoy]'); await w(p2);
 await p2.click('[data-a=prepOpen]:not([data-v])'); await w(p2); await p2.click('[data-a=prepSplit][data-v=legs]'); await p2.click('[data-a=prepGen]'); await w(p2);

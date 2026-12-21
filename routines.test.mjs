@@ -104,4 +104,29 @@ const a = E.replay(full), b = E.replay(back);
 assert.deepEqual(E.stateCounts(a), E.stateCounts(b));
 assert.deepEqual(b.templates, a.templates); assert.deepEqual(b.weekPlans, a.weekPlans); assert.deepEqual(b.customEx, a.customEx);
 assert.equal(E.stateCounts(a).rutinas, 1); assert.equal(E.stateCounts(a).planes, 1); assert.equal(E.stateCounts(a).ejercicios, 1);
+// Auditoría 10:11 · 1. Las prioridades sobreviven al recorte por tiempo.
+for (const m of [35, 30]) {
+  const w = R.generateWorkout(st0, 'upper', { minutes: m, priorities: ['triceps'] });
+  assert.ok(w.items.some(i => prim(i.ex, 'triceps')), `upper ${m} min conserva tríceps prioritario`);
+  assert.equal(R.priorityGaps(st0, w.items, ['triceps']).length, 0);
+  assert.ok(w.warnings.some(x => /Tríceps/.test(x)), 'avisa que conservó la prioridad');
+}
+const two2 = R.generateWorkout(st0, 'upper', { minutes: 30, priorities: ['triceps', 'biceps'] });
+assert.ok(two2.items.some(i => prim(i.ex, 'triceps')) && two2.items.some(i => prim(i.ex, 'biceps')), 'dos prioridades se conservan');
+assert.ok(R.generateWorkout(st0, 'upper', { minutes: 35 }).items.every(i => !prim(i.ex, 'triceps')), 'sin prioridad, el recorte sigue igual');
+assert.deepEqual(R.priorityGaps(st0, [{ ex: 'press_banca' }], ['triceps', 'pecho']), ['triceps']);
+assert.ok(R.generateWorkout(st0, 'upper', { priorities: ['gluteos'] }).warnings.some(x => /no entra en Upper/.test(x)), 'prioridad fuera de la división: avisa');
+// Auditoría 10:11 · 2. Solo se comparan sesiones equivalentes.
+const S = (id, o) => ({ id, ...o });
+assert.equal(R.comparable(S('a', { templateId: 'T1' }), S('b', { templateId: 'T2' })), false, 'Upper y Lower guardadas no se comparan');
+assert.equal(R.comparable(S('a', { templateId: 'T1' }), S('b', { templateId: 'T1' })), true, 'misma rutina sí');
+assert.equal(R.comparable(S('a', {}), S('b', {})), false, 'sesiones libres no se comparan');
+assert.equal(R.comparable(S('a', { templateId: 'T1' }), S('b', {})), false);
+assert.equal(R.comparable(S('a', { dayId: 'd1' }), S('b', { dayId: 'd1' })), true, 'mismo día de Cayo sí');
+assert.equal(R.comparable(S('a', { dayId: 'd1' }), S('b', { templateId: 'T1' })), false, 'Cayo y rutina propia no');
+const pl = exs => exs.map(ex => ({ ex }));
+assert.equal(R.comparable(S('a', { split: 'upper', plan: pl(['jalon', 'press_banca']) }), S('b', { split: 'upper', plan: pl(['press_banca', 'jalon']) })), true, 'misma división y ejercicios sí');
+assert.equal(R.comparable(S('a', { split: 'upper', plan: pl(['jalon']) }), S('b', { split: 'upper', plan: pl(['remo_maquina']) })), false, 'misma división con otros ejercicios no');
+assert.equal(R.comparable(S('a', { split: 'upper', plan: pl(['jalon']) }), S('b', { split: 'lower', plan: pl(['jalon']) })), false);
+assert.equal(E.replay([...base, ev('SESSION_START', { id: 'Sx', date: '2027-01-12', split: 'upper', plan: [] })]).sessions.Sx.split, 'upper');
 console.log('OK: divisiones, tiempo, equipo, prioridades, regenerar, plan semanal, rutinas, ejercicios propios, fichas y respaldo');

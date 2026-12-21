@@ -5,6 +5,8 @@ import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 import * as R from './routines.js';
 import * as L from './library.js';
+import { createLookup } from './lookup.js';
+const LOOKUP = createLookup();
 
 export const APP_VERSION = '0.8.0';
 const DB_NAME = 'training-engine', STORE = 'events';
@@ -137,7 +139,7 @@ async function checkUpdate(manual) {
 }
 async function applyUpdate() {
   toast('Descargando…');
-  try { for (const p of ['app.js', 'engine.js', 'charts.js', 'body.js', 'mobile.js', 'routines.js', 'library.js', 'atlas.webp', 'index.html', 'sw.js', 'manifest.webmanifest']) await fetch(p, { cache: 'reload' }); location.replace(location.pathname + '?v=' + UI.update); }
+  try { for (const p of ['app.js', 'engine.js', 'charts.js', 'body.js', 'mobile.js', 'routines.js', 'library.js', 'lookup.js', 'atlas.webp', 'index.html', 'sw.js', 'manifest.webmanifest']) await fetch(p, { cache: 'reload' }); location.replace(location.pathname + '?v=' + UI.update); }
   catch { toast('No se pudo actualizar'); }
 }
 
@@ -681,7 +683,7 @@ function sheetEnd() {
   const omitted = items.filter(it => !work.some(s => s.slot === it.slot));
   const completed = items.filter(it => work.some(s => s.slot === it.slot));
   const prs = sets.filter(s => E.prsForSet(ST, s).length);
-  const prevSame = Object.values(ST.sessions).filter(s => s.id !== open.id && s.gymId===open.gymId && s.end && (s.dayId || null) === (open.dayId || null) && !s.deload).sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+  const prevSame = prevComparable(open);
   const prevHard = prevSame ? E.sessionSets(ST, prevSame.id).filter(s => E.isHard(s, ST.settings)).length : null;
   const vol = xs => totals(xs).map(([u,n])=>f(n)+' '+esc(UNIT[u]||u)+' × reps').join(' · ') || '—';
   const direct = {};
@@ -879,7 +881,7 @@ function vPrep() {
   h += `<label class="field">Nombre<input data-a="prepName" maxlength="60" value="${esc(P.name)}"></label>
   <div class="stats"><div class="stat"><b>~${m}</b><span>min</span></div><div class="stat"><b>${P.items.length}</b><span>ejercicios</span></div><div class="stat"><b>${sets}</b><span>series</span></div></div>
   <div class="row" style="gap:8px;margin:8px 0"><button class="btn grow" data-a="prepSave" ${P.items.length ? '' : 'disabled'}>${P.templateId ? 'Guardar cambios' : 'Guardar en Mis rutinas'}</button><button class="btn ghost" data-a="prepBack">Volver</button></div>
-  ${P.warnings.length ? `<div class="note">${P.warnings.map(esc).join('<br>')}</div>` : ''}${P.minutes && m > P.minutes ? `<div class="note">Dura más que los ${P.minutes} min elegidos: quitá un ejercicio o una serie.</div>` : ''}
+  ${P.warnings.length ? `<div class="note">${P.warnings.map(esc).join('<br>')}</div>` : ''}${R.priorityGaps(ST, P.items, P.priorities).map(g => `<div class="note">${esc(E.MUSCLE_LABEL[g])} es prioridad y no tiene ejercicio directo: agregá uno.</div>`).join('')}${P.minutes && m > P.minutes ? `<div class="note">Dura más que los ${P.minutes} min elegidos: quitá un ejercicio o una serie.</div>` : ''}
   ${P.items.map((it, i) => prepItemRow(it, i, P.items.length)).join('') || '<div class="card empty">Agregá ejercicios.</div>'}
   <button class="btn block" data-a="prepAdd">+ Agregar ejercicio</button>
   <div class="dock"><button class="btn primary block" data-a="prepStart" ${P.items.length ? '' : 'disabled'}>Empezar ahora</button></div>`;
@@ -901,7 +903,9 @@ function vLibrary() {
   if (B.eq) list = list.filter(x => x.equip === B.eq);
   list = L.searchExercises(list, B.q).sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const archived = E.allExercises(ST).filter(x => x.archived).length;
+  const cov = L.fichaCoverage(ST, E.allExercises(ST).filter(x => !x.archived));
   return `<div class="top"><button class="back" data-a="libClose">${ICON.back}${UI.libFrom === 'prep' ? 'Preparar' : 'Hoy'}</button><button class="btn small" data-a="exNew">+ Nuevo</button></div><h1>Ejercicios</h1>
+  <p class="tiny">Fichas: ${cov.conFicha} de ${cov.total} · revisadas ${cov.revisadas} · pendientes de revisión ${cov.pendientes}${cov.sinFicha ? ` · sin ficha ${cov.sinFicha}` : ''}.</p>
   <label class="field"><input type="search" data-a="libQ" value="${esc(B.q)}" placeholder="Buscar en español o inglés" aria-label="Buscar ejercicio" autocomplete="off"></label>
   <div class="hscroll"><button class="chip s" data-a="libM" data-v="" aria-pressed="${!B.m}">Todos</button>${E.MUSCLES.map(([m, n]) => `<button class="chip s" data-a="libM" data-v="${m}" aria-pressed="${B.m === m}">${n}</button>`).join('')}</div>
   <div class="hscroll" style="margin-top:4px"><button class="chip s" data-a="libEq" data-v="" aria-pressed="${!B.eq}">Todo equipo</button>${ALL_EQUIP.map(k => `<button class="chip s" data-a="libEq" data-v="${k}" aria-pressed="${B.eq === k}">${esc(R.EQUIP_LABEL[k])}</button>`).join('')}</div>
@@ -921,7 +925,8 @@ function sheetFicha() {
     if (fi.errors?.length) h += `<div class="lbl"><span>Errores comunes</span></div>${fi.errors.map(([e, c]) => `<p><b>${esc(e)}.</b> ${esc(c || '')}</p>`).join('')}`;
     if (fi.tips?.length) h += `<div class="lbl"><span>Consejos</span></div><ul style="margin:0;padding-left:20px">${fi.tips.map(s => `<li>${esc(s)}</li>`).join('')}</ul>`;
     if (fi.alt?.length) h += `<div class="lbl"><span>Alternativas</span></div><div class="chips">${fi.alt.map(a => `<button class="chip s" data-a="ficha" data-v="${esc(a)}">${esc(E.exInfo(ST, a).name)}</button>`).join('')}</div>`;
-    h += `<p class="tiny" style="margin-top:10px">${esc(fi.status)} · ${esc(fi.source)}</p>`;
+    h += `<p class="tiny" style="margin-top:10px">${esc(fi.status)} · ${/^https?:/.test(fi.source || '') ? `<a href="${esc(fi.source)}" target="_blank" rel="noopener">fuente</a>` : esc(fi.source)}${fi.attribution ? ' · ' + esc(fi.attribution) : ''}${fi.fetchedAt ? ' · consultada ' + esc(fi.fetchedAt) : ''}</p>`;
+    if (!fi.reviewed) h += `<button class="btn small" data-a="fichaReview" data-v="${esc(x.id)}">Marcar revisada</button>`;
   }
   const link = x.link || fi?.link;
   h += `<div class="row wrap" style="margin-top:8px"><a class="btn small" style="text-decoration:none" href="${esc(link || L.videoSearchUrl(x.name, x.variant || '', R.EQUIP_LABEL[x.equip] || ''))}" target="_blank" rel="noopener">${link ? 'Ver demostración' : 'Buscar vídeos'}</a>
@@ -944,7 +949,11 @@ function sheetExNew() {
   <div class="lbl"><span>También trabaja (0,5)</span></div><div class="hscroll">${E.MUSCLES.map(([m, n]) => `<button class="chip s" data-a="exSec" data-v="${m}" aria-pressed="${(D.sec || []).includes(m)}">${n}</button>`).join('')}</div>
   <label class="field">Enlace de demostración (opcional)<input data-n="link" value="${v('link')}" inputmode="url" placeholder="https://"></label>
   <div class="row wrap"><a class="btn small" style="text-decoration:none" href="${esc(L.videoSearchUrl(D.name || '', D.variant || '', R.EQUIP_LABEL[D.equip] || ''))}" target="_blank" rel="noopener">Buscar vídeos</a><a class="btn small" style="text-decoration:none" href="${esc(L.webSearchUrl(D.name || '', D.variant || '', R.EQUIP_LABEL[D.equip] || ''))}" target="_blank" rel="noopener">Buscar cómo se hace</a></div>
-  <p class="tiny">La búsqueda abre YouTube o Google con el nombre, la variante y el equipo; no se envía nada más. FORZA no resume fuentes por su cuenta: eso necesitaría un servicio con costo. Completá la ficha con lo que confirmes.</p>`}
+  <p class="tiny">Buscar vídeos o "cómo se hace" abre YouTube o Google: lo leés vos.</p>
+  <button class="btn block" data-a="exLookup">Proponer ficha automática (wger, gratis)</button>
+  ${D.lookup ? (D.lookup.length ? `<div class="list">${D.lookup.map(r => `<button class="item" data-a="exLookupPick" data-v="${esc(String(r.id))}"><div class="grow"><div class="name">${esc(r.name)}</div><div class="tiny">${esc(r.category || '')}</div></div></button>`).join('')}</div><p class="tiny">Elegí el que corresponde para cargar una propuesta.</p>` : '<p class="sub">wger no encontró coincidencias: completala a mano.</p>') : ''}
+  ${D.attribution ? `<div class="note">Propuesta automática para revisar · ${esc(D.attribution)} · consultada ${esc(D.fetchedAt || '')}${D.lang === 'en' ? ' · en inglés: traducila al revisar' : ''}</div>` : ''}
+  <p class="tiny">La consulta automática envía a wger.de solo el nombre del ejercicio. Trae texto con licencia libre y su atribución; no se guarda como verificado.</p>`}
   <label class="field">Descripción<textarea data-n="desc" rows="2">${v('desc')}</textarea></label>
   <label class="field">Preparación<textarea data-n="setup" rows="2">${v('setup')}</textarea></label>
   <label class="field">Ejecución (un paso por línea)<textarea data-n="steps" rows="4">${v('steps')}</textarea></label>
@@ -960,10 +969,11 @@ function dupBox(D) {
 }
 function readExFields() { for (const el of document.querySelectorAll('#sheet [data-n]')) UI.sdraft[el.dataset.n] = el.value; }
 function fichaFromDraft(D) {
-  const f = { desc: D.desc?.trim() || '', setup: D.setup?.trim() || '', steps: linesOf(D.steps), errors: linesOf(D.errors).map(l => l.split(/\s+[—-]\s+/)).map(([e, c]) => [e, c || '']), tips: linesOf(D.tips), source: D.source?.trim() || 'Ficha propia', status: 'Pendiente de verificar' };
+  const src = D.source?.trim() || '';
+  const f = { desc: D.desc?.trim() || '', setup: D.setup?.trim() || '', steps: linesOf(D.steps), errors: linesOf(D.errors).map(l => l.split(/\s+[—-]\s+/)).map(([e, c]) => [e, c || '']), tips: linesOf(D.tips), source: src || 'Ficha propia', status: D.attribution ? 'Propuesta automática: revisar' : 'Pendiente de verificar', ...(D.attribution ? { attribution: D.attribution } : {}), ...(src || D.fetchedAt ? { fetchedAt: D.fetchedAt || today() } : {}) };
   return Object.values(f).some(v => (Array.isArray(v) ? v.length : v && v !== 'Ficha propia' && v !== 'Pendiente de verificar')) ? f : null;
 }
-function draftFromFicha(fi = {}) { return { desc: fi.desc || '', setup: fi.setup || '', steps: (fi.steps || []).join('\n'), errors: (fi.errors || []).map(([e, c]) => c ? `${e} — ${c}` : e).join('\n'), tips: (fi.tips || []).join('\n'), source: fi.source && fi.source !== L.FICHA_SOURCE ? fi.source : '' }; }
+function draftFromFicha(fi = {}) { return { desc: fi.desc || '', setup: fi.setup || '', steps: (fi.steps || []).join('\n'), errors: (fi.errors || []).map(([e, c]) => c ? `${e} — ${c}` : e).join('\n'), tips: (fi.tips || []).join('\n'), source: fi.source && fi.source !== L.FICHA_SOURCE && fi.source !== 'Ficha propia' ? fi.source : '', attribution: fi.attribution || '', fetchedAt: fi.fetchedAt || '' }; }
 
 // ---------- Semana ----------
 const STATUS_COLOR = { bajo: 'var(--soft2)', limite: 'var(--warn)', ok: 'var(--accent)', alto: 'var(--bad)' };
@@ -1262,10 +1272,14 @@ function comparison(all,unit){
   <p>${a?.e1rm && b?.e1rm ? `${f(a.e1rm)} → ${f(b.e1rm)} ${esc(UNIT[unit])} · ${f((b.e1rm/a.e1rm-1)*100)} %`:'Falta historial comparable.'}</p>
   <div class="tiny">${mode==='first'?'Primera y última marca':'Mejor marca de cada período'} · mismo equipo y unidad. Comparación independiente del filtro superior.</div></div>`;
 }
+// Sesión anterior equivalente (mismo gimnasio, terminada, sin descarga, misma rutina o día). Si no hay, no se compara.
+function prevComparable(se) {
+  return Object.values(ST.sessions).filter(x => x.end && x.gymId === se.gymId && x.start < se.start && !x.deload && R.comparable(se, x)).sort((a, b) => b.start.localeCompare(a.start))[0] || null;
+}
 function finishCard(id){
   const session=ST.sessions[id]; if(!session)return '';
   const work=E.sessionSets(ST,id).filter(s=>!s.warmup);
-  const previous=Object.values(ST.sessions).filter(x=>x.end && x.dayId===session.dayId && x.gymId===session.gymId && x.start<session.start && !x.deload).sort((a,b)=>b.start.localeCompare(a.start))[0];
+  const previous=prevComparable(session);
   const improvements=[];
   if(previous){
     const past=E.sessionSets(ST,previous.id).filter(s=>!s.warmup);
@@ -1571,7 +1585,7 @@ const A = {
     const P = UI.prep; const cur = E.openSession(ST);
     if (cur && !cur.stale) { if (!armed(el, 'Tocá otra vez: cierra la sesión en curso')) return; await emit('SESSION_END', { id: cur.id, note: 'Cerrada al empezar otra' }); }
     ensureAudio(); UI.screen = 'session'; UI.draft = null; LS.set('draft', null); LS.set('drafts', null); LS.set('draftSlots', null); stopTimer();
-    await emit('SESSION_START', { id: 'S' + uid(), date: today(), dayId: null, name: P.name || 'Entrenamiento', templateId: P.templateId, plan: R.toSessionPlan(P.items, P.name), gymId: ST.settings.activeGym });
+    await emit('SESSION_START', { id: 'S' + uid(), date: today(), dayId: null, name: P.name || 'Entrenamiento', templateId: P.templateId, split: P.split && P.split !== 'custom' ? P.split : null, plan: R.toSessionPlan(P.items, P.name), gymId: ST.settings.activeGym });
     keepAwake(); window.scrollTo(0, 0);
   },
   prepSave: async () => {
@@ -1605,7 +1619,7 @@ const A = {
   },
   exSave: async el => {
     readExFields(); const D = UI.sdraft; const ficha = fichaFromDraft(D);
-    if (D.id && !E.exInfo(ST, D.id).custom) { closeSheet(); await emit('EX_PREF', { exId: D.id, ficha }, { silent: true }); toast('Notas de técnica guardadas'); return openSheet('ficha', { id: D.id }); }
+    if (D.id && !E.exInfo(ST, D.id).custom) { closeSheet(); await emit('EX_PREF', { exId: D.id, ficha }, { silent: true }); toast('Notas de técnica guardadas'); render(); return openSheet('ficha', { id: D.id }); }
     const name = (D.name || '').trim(); if (!name) return toast('Falta el nombre');
     if (!D.id) { const sims = L.similarExercises(E.allExercises(ST).filter(x => !x.archived), name + ' ' + (D.variant || '')); if (sims.length && !D.dupOk) { D.dupOk = true; renderSheet(); const b = $('#sheet [data-a=exSave]'); if (b) b.textContent = 'Crear igual'; toast('Hay ejercicios parecidos: revisalos o tocá Crear igual'); return; } }
     const muscles = { [D.prim]: 1, ...Object.fromEntries((D.sec || []).filter(m => m !== D.prim).map(m => [m, 0.5])) };
@@ -1614,6 +1628,21 @@ const A = {
     await emit('EXERCISE', { id, name: D.variant ? `${name} (${D.variant.trim()})` : name, baseName: name, variant: (D.variant || '').trim(), muscles, unit: D.unit, inc: D.unit === 'kg' ? 2.5 : 1, kind: D.kind, equip: D.equip, link, ficha, custom: true }, { silent: true });
     closeSheet(); toast(D.id ? 'Ejercicio actualizado: el historial se conserva' : 'Ejercicio creado'); openSheet('ficha', { id }); render();
   },
+  exLookup: async () => {
+    readExFields(); const D = UI.sdraft; const term = [D.name, D.variant].filter(Boolean).join(' ').trim();
+    if (term.length < 3) return toast('Escribí el nombre primero');
+    if (navigator.onLine === false) return toast('Sin conexión: completala a mano y reintentá después');
+    try { D.lookup = await LOOKUP.search(term); renderSheet(); } catch (e) { toast('No se pudo consultar wger: ' + e.message + '. Completala a mano.'); }
+  },
+  exLookupPick: async el => {
+    readExFields(); const D = UI.sdraft;
+    try {
+      const p = await LOOKUP.proposal(el.dataset.v);
+      Object.assign(D, { desc: p.desc || D.desc, steps: p.steps.join('\n') || D.steps, tips: p.tips.join('\n') || D.tips, source: p.source, attribution: p.attribution, fetchedAt: p.fetchedAt, lang: p.lang, lookup: null });
+      renderSheet(); toast('Propuesta cargada: revisala y editala antes de guardar');
+    } catch (e) { toast('No se pudo traer la ficha: ' + e.message); }
+  },
+  fichaReview: async el => { await emit('EX_PREF', { exId: el.dataset.v, fichaReview: { by: 'Joaquín', date: today() } }, { silent: true }); toast('Ficha marcada como revisada'); render(); openSheet('ficha', { id: el.dataset.v }); },
   exArchive: async el => { const x = E.exInfo(ST, el.dataset.v); await emit('EXERCISE', { id: x.id, archived: !x.archived }, { silent: true }); closeSheet(); toast(x.archived ? 'Restaurado' : 'Archivado: su historial se conserva'); render(); },
   doImport: async () => {
     const ev = UI.sdraft?.events, expect = UI.sdraft?.verify?.counts; closeSheet(); if (!ev) return;

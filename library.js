@@ -291,12 +291,21 @@ export const FICHAS = {
 
 // Búsqueda por nombre y alias en español e inglés, sin tildes.
 export const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+// Revisión: EX_PREF.fichaReview { by, date } marca la ficha como revisada (por Joaquín o Cayo).
 export function fichaOf(state, ex) {
   const user = state?.customEx?.[ex.id]?.ficha || state?.exPrefs?.[ex.id]?.ficha || null;
   const base = FICHAS[ex.id] || null;
-  if (user) return { ...(base || {}), ...user, source: user.source || 'Ficha propia', status: user.status || 'Pendiente de verificar' };
-  if (base) return { ...base, source: FICHA_SOURCE, status: 'Pendiente de revisión por Cayo' };
+  const rev = state?.exPrefs?.[ex.id]?.fichaReview || null;
+  const reviewed = rev ? `Revisada por ${rev.by} el ${rev.date}` : null;
+  if (user) return { ...(base || {}), ...user, source: user.source || 'Ficha propia', status: reviewed || user.status || 'Pendiente de verificar', reviewed: !!rev };
+  if (base) return { ...base, source: FICHA_SOURCE, status: reviewed || 'Pendiente de revisión por Cayo', reviewed: !!rev };
   return null;
+}
+// Cobertura para informar: cuántas fichas hay, cuántas revisadas, cuántas pendientes y cuántos ejercicios sin ficha.
+export function fichaCoverage(state, list) {
+  const out = { total: list.length, conFicha: 0, revisadas: 0, pendientes: 0, sinFicha: 0, automaticas: 0 };
+  for (const x of list) { const f = fichaOf(state, x); if (!f) { out.sinFicha++; continue; } out.conFicha++; if (f.reviewed) out.revisadas++; else out.pendientes++; if (f.attribution) out.automaticas++; }
+  return out;
 }
 export function searchExercises(list, q) {
   const n = norm(q); if (!n) return list;
