@@ -14,7 +14,7 @@ await t1.click('#cta button'); await t1.waitForTimeout(400); await t1.click('.it
 // Una pestaña: nota del ejercicio y Guardar en el mismo instante.
 await fill(t1, 60, 10);
 await t1.evaluate(() => document.querySelectorAll('details').forEach(d => d.open = true));
-await t1.evaluate(() => { const n = document.querySelector('[data-a=exNote]'); n.value = 'agarre cerrado'; n.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('button[data-a=saveSet]').click(); });
+await t1.evaluate(() => { const n = document.querySelector('[data-a=exNote]'); n.value = 'agarre cerrado'; n.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('button[data-a=saveSet]:not([data-v=calf])').click(); });
 await t1.waitForTimeout(800);
 R.unaPestana = await read(t1);
 // Dos pestañas abiertas sobre la misma sesión: guardan a la vez.
@@ -22,10 +22,10 @@ await t1.click('[data-a=tSkip] >> nth=0').catch(() => {});
 const t2 = await tab();
 await t2.click('.item >> nth=1').catch(() => {}); await t2.waitForTimeout(300);
 await fill(t1, 62.5, 9); await fill(t2, 40, 12);
-await Promise.all([t1.click('button[data-a=saveSet]'), t2.click('button[data-a=saveSet]')]);
+await Promise.all([t1.click('button[data-a=saveSet]:not([data-v=calf])'), t2.click('button[data-a=saveSet]:not([data-v=calf])')]);
 await t1.waitForTimeout(800);
 // Una tercera escritura desde la primera pestaña, que no sabía de la segunda.
-R.antesTercera = await read(t1); R.t1pantalla = await t1.evaluate(() => document.body.innerText.slice(0, 160).replace(/\n/g, ' · ')); await t1.click('[data-a=tSkip] >> nth=0').catch(() => {}); await fill(t1, 65, 8); await t1.click('button[data-a=saveSet]'); await t1.waitForTimeout(800);
+R.antesTercera = await read(t1); R.t1pantalla = await t1.evaluate(() => document.body.innerText.slice(0, 160).replace(/\n/g, ' · ')); await t1.click('[data-a=tSkip] >> nth=0').catch(() => {}); await fill(t1, 65, 8); await t1.click('button[data-a=saveSet]:not([data-v=calf])'); await t1.waitForTimeout(800);
 const mem = await t1.evaluate(() => document.body.innerText.includes('65'));
 await t1.reload(); await t1.waitForTimeout(900);
 R.dosPestanas = await read(t1);

@@ -41,7 +41,7 @@ R.itemsPlan = await p.locator('.item').count();
 await p.click('.item >> nth=0'); await w(p);
 R.ex1 = await p.evaluate(() => document.querySelector('h1,h2')?.textContent);
 await p.fill('input[data-f=load]', '60'); await p.fill('input[data-f=reps]', '10');
-await p.click('.seg button[data-v="2"]'); await p.click('button[data-a=saveSet]'); await w(p, 600);
+await p.click('.seg button[data-v="2"]'); await p.click('button[data-a=saveSet]:not([data-v=calf])'); await w(p, 600);
 R.timerTras1 = await p.evaluate(() => JSON.parse(localStorage.getItem('te.timer')));
 // ±15 dos veces: solo el descanso actual
 const restAntes = (await state(p)).rests;
@@ -53,11 +53,11 @@ await p.click('[data-a=tSkip] >> nth=0'); await w(p); await openAll(p); await p.
 R.restsTrasExplicito = (await state(p)).rests;
 // Serie 2 con el botón + de carga
 await p.click('[data-hold][data-f=load][data-v="1"]'); await w(p, 200);
-await p.fill('input[data-f=reps]', '9'); await p.click('.seg button[data-v="1"]'); await p.click('button[data-a=saveSet]'); await w(p, 600);
+await p.fill('input[data-f=reps]', '9'); await p.click('.seg button[data-v="1"]'); await p.click('button[data-a=saveSet]:not([data-v=calf])'); await w(p, 600);
 await p.click('[data-a=tSkip] >> nth=0').catch(() => {});
 // Cambiar de ejercicio
 await p.click('button.back'); await w(p); await p.click('.item >> nth=1'); await w(p);
-await p.fill('input[data-f=load]', '40'); await p.fill('input[data-f=reps]', '12'); await p.click('.seg button[data-v="2"]'); await p.click('button[data-a=saveSet]'); await w(p, 600);
+await p.fill('input[data-f=load]', '40'); await p.fill('input[data-f=reps]', '12'); await p.click('.seg button[data-v="2"]'); await p.click('button[data-a=saveSet]:not([data-v=calf])'); await w(p, 600);
 // Interrumpir: volver a Hoy, cerrar y reabrir
 await p.click('[data-a=tSkip] >> nth=0').catch(() => {}); await p.click('button.back').catch(() => {}); await p.click('button[data-a=toOverview]').catch(() => {}); await w(p);
 await p.close(); const p2 = await A.newPage(); watch(p2); await p2.goto(U); await w(p2, 1200);
@@ -66,7 +66,7 @@ R.pantallaTrasReabrir = await p2.evaluate(() => document.body.innerText.slice(0,
 // Sin conexión
 await A.setOffline(true); await p2.reload(); await w(p2, 1200);
 R.offlineCarga = await p2.evaluate(() => document.title); R.pantallaOffline = await p2.evaluate(() => document.body.innerText.slice(0,300).replace(/\n/g,' · ')); fs.writeFileSync(TMP + '/R.json', JSON.stringify(R,null,1));
-await p2.fill('input[data-f=load]', '42.5'); await p2.fill('input[data-f=reps]', '10'); await p2.click('.seg button[data-v="1"]'); await p2.click('button[data-a=saveSet]'); await w(p2, 600);
+await p2.fill('input[data-f=load]', '42.5'); await p2.fill('input[data-f=reps]', '10'); await p2.click('.seg button[data-v="1"]'); await p2.click('button[data-a=saveSet]:not([data-v=calf])'); await w(p2, 600);
 R.offlineSeries = (await state(p2)).counts.series;
 // Foto y medición (para el respaldo)
 await p2.click('[data-a=tSkip] >> nth=0').catch(() => {});
