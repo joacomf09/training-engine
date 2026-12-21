@@ -303,5 +303,91 @@ await new Function(...Object.keys(data), source + `return (async () => {
   assert.deepEqual([UI.prep.items[0].sets, UI.prep.items[0].rir, UI.prep.items[0].rest], [4, 0, 180]);
   toast = realToast;
   console.log('OK: auditoría 10:49 · retomar conserva identidad, edición sin variante duplicada, revisión invalidada al cambiar, entradas validadas');
+  // ---------- P-19 · cierre, decisión de rutina y cargas reales de la última vez ----------
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const tplItems = [{ ex: 'jalon', sets: 3, lo: 6, hi: 10, rir: 1, rest: 120 }, { ex: 'remo_t', sets: 2, lo: 8, hi: 10, rir: 1, rest: 120 }, { ex: 'curl', sets: 2, lo: 10, hi: 12, rir: 1, rest: 90 }];
+  await emit('TEMPLATE', { id: 'TA', name: 'Pull A', split: 'pull', items: tplItems, version: 1 }, { silent: true });
+  const startTpl = async (id, d) => emit('SESSION_START', { id, date: d, plan: tplItems.map(x => ({ ...x })), gymId: ST.settings.activeGym, name: 'Pull A', templateId: 'TA', split: 'pull' }, { silent: true });
+  const d1 = E.addDays(date, -7), d2 = E.addDays(date, -3);
+  await startTpl('P1', d1);
+  goLog('i0'); assert.equal(UI.draft.load, null, 'sin historial no se inventa carga');
+  for (const [load, reps, rir] of [[60, 10, null], [80, 8, 0], [100, 6, 2]]) { Object.assign(UI.draft, { load, reps, rir, warmup: false }); await A.saveSet(); A.tSkip?.(); goLog('i0'); }
+  goLog('i1'); Object.assign(UI.draft, { load: 50, reps: 10, rir: 1, warmup: false }); await A.saveSet();
+  await emit('SESSION_LAYOUT', { sessionId: 'P1', order: ['i1', 'i0', 'i2'], omitted: ['i2'], extras: [{ slot: 'x1', ex: 'face_pull' }] }, { silent: true });
+  await emit('SESSION_END', { id: 'P1' }, { silent: true });
+  // 3. Cierre: resumen congruente y dos opciones.
+  const card = finishCard('P1');
+  assert.match(card, /¡ENTRENAMIENTO COMPLETADO!/);
+  assert.match(card, /4<\\/b><span>series de trabajo/, 'cuenta solo series de trabajo');
+  assert.match(card, /1 completo · 1 parcial · 1 omitido · 1 sin hacer · 1 agregado/, 'no da por completo lo parcial ni lo no hecho');
+  assert.match(card, /Guardar cambios en la rutina/); assert.match(card, /Mantener rutina original/);
+  assert.match(card, /Nuevo orden/); assert.match(card, /Quitado \\(lo omitiste\\)/); assert.match(card, /Agregado/);
+  assert.match(card, /sigue en la rutina: no se quita solo/, 'lo no hecho por tiempo no se elimina');
+  // Mantener: la rutina no cambia y la pregunta no vuelve.
+  await A.routineKeep({ dataset: { v: 'P1' } });
+  assert.deepEqual(ST.templates.TA.items, tplItems, 'mantener no cambia la rutina');
+  assert.equal(ST.sessions.P1.decision.choice, 'keep');
+  assert.doesNotMatch(finishCard('P1'), /data-a="routineSave"/);
+  // 4. Próxima sesión: carga REAL por serie (60, 80, 100), aunque se haya mantenido la rutina.
+  await startTpl('P2', d2);
+  goLog('i0'); assert.deepEqual([UI.draft.load, UI.draft.reps], [60, 10], '1.ª serie = 1.ª de la última vez');
+  assert.equal(UI.draft.fromPrev.date, d1);
+  const sugP2 = E.suggestion(ST, 'jalon', tplItems[0], { excludeSession: 'P2' });
+  assert.ok(sugP2.load != null);
+  Object.assign(UI.draft, { warmup: false }); await A.saveSet(); goLog('i0');
+  assert.deepEqual([UI.draft.load, UI.draft.reps], [80, 8], '2.ª serie = 2.ª de la última vez');
+  await A.saveSet(); goLog('i0');
+  assert.deepEqual([UI.draft.load, UI.draft.reps], [100, 6], '3.ª serie = 3.ª de la última vez');
+  A.applySug();
+  assert.deepEqual([UI.draft.load, UI.draft.reps], [sugP2.load, sugP2.reps], 'la sugerencia se aplica solo a pedido');
+  await A.saveSet(); goLog('i0');
+  assert.deepEqual([UI.draft.load, UI.draft.reps], [sugP2.load, sugP2.reps], 'serie extra: sigue la última de hoy');
+  goLog('i2'); assert.equal(UI.draft.fromPrev?.date, undefined, 'curl omitido la vez anterior: no hay serie que copiar');
+  // Ejercicio omitido antes pero entrenado más atrás: usa el último historial y lo fecha.
+  await emit('SESSION_END', { id: 'P2' }, { silent: true });
+  // Otro gimnasio: no se copian cargas de una máquina distinta.
+  await emit('SETTINGS', { gyms: [...ST.settings.gyms, { id: 'g9', name: 'Otro gimnasio' }], activeGym: 'g9' }, { silent: true });
+  await startTpl('P3', date); goLog('i0');
+  if (E.gymBound(ST, 'jalon')) { assert.equal(UI.draft.fromPrev, undefined, 'otro gimnasio: sin cargas copiadas'); assert.equal(UI.draft.load, null); }
+  await emit('SESSION_END', { id: 'P3' }, { silent: true });
+  await emit('SETTINGS', { activeGym: 'g1' }, { silent: true });
+  // 3. Guardar: crea versión nueva de esa rutina sin tocar sesiones cerradas; doble toque = una vez.
+  const planP1 = JSON.stringify(ST.sessions.P1.plan);
+  await A.routineSave({ dataset: { v: 'P2' }, disabled: false });
+  assert.equal(ST.sessions.P2.decision, undefined, 'P2 no tuvo cambios: no hay nada que guardar');
+  await startTpl('P4', date);
+  await emit('SESSION_LAYOUT', { sessionId: 'P4', order: ['i0', 'i2', 'i1'], omitted: [], extras: [{ slot: 'x1', ex: 'face_pull' }] }, { silent: true });
+  await emit('SESSION_END', { id: 'P4' }, { silent: true });
+  const btn = { dataset: { v: 'P4' }, disabled: false };
+  await Promise.all([A.routineSave(btn), A.routineSave(btn)]);
+  assert.equal(ST.templates.TA.version, 2, 'confirmación duplicada: una sola versión nueva');
+  assert.deepEqual(ST.templates.TA.items.map(x => x.ex), ['jalon', 'curl', 'remo_t', 'face_pull']);
+  assert.equal(EVENTS.filter(e => e.type === 'SESSION_DECISION' && e.payload.sessionId === 'P4').length, 1);
+  assert.equal(JSON.stringify(ST.sessions.P1.plan), planP1, 'las sesiones cerradas conservan su plan');
+  // Día de Cayo: versión personal vinculada, la original se puede recuperar.
+  const cayo = 'd2', cplan = E.planDay(ST, cayo, date).items;
+  await emit('SESSION_START', { id: 'C1', date, dayId: cayo, plan: cplan, gymId: 'g1' }, { silent: true });
+  await emit('SESSION_LAYOUT', { sessionId: 'C1', order: [], omitted: ['i0'], extras: [] }, { silent: true });
+  await emit('SESSION_END', { id: 'C1' }, { silent: true });
+  await A.routineSave({ dataset: { v: 'C1' }, disabled: false });
+  assert.equal(ST.templates['D-' + cayo].baseDayId, cayo);
+  assert.equal(ST.dayVersions[cayo], 'D-' + cayo);
+  assert.deepEqual(E.planDayFor(ST, cayo, date).items.map(x => x.ex), cplan.slice(1).map(x => x.ex), 'el día usa tu versión');
+  assert.equal(E.planDayFor(ST, cayo, date).personal, 'D-' + cayo);
+  await A.dayOriginal({ dataset: { v: cayo } });
+  assert.deepEqual(E.planDayFor(ST, cayo, date).items.map(x => x.ex), E.planDay(ST, cayo, date).items.map(x => x.ex), 'restaurar vuelve a la de Cayo');
+  assert.ok(ST.templates['D-' + cayo], 'tu versión queda guardada');
+  // Sesión libre → rutina nueva con id propio de la sesión.
+  await emit('SESSION_START', { id: 'L1', date, plan: [], gymId: 'g1' }, { silent: true });
+  await emit('SESSION_LAYOUT', { sessionId: 'L1', order: [], omitted: [], extras: [{ slot: 'x1', ex: 'curl' }] }, { silent: true });
+  await emit('SESSION_END', { id: 'L1' }, { silent: true });
+  assert.match(finishCard('L1'), /Guardar como rutina nueva/);
+  await A.routineSave({ dataset: { v: 'L1' }, disabled: false });
+  assert.deepEqual(ST.templates['T-L1'].items.map(x => x.ex), ['curl']);
+  // Todo sobrevive respaldo y restauración.
+  const back = E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS, APP_VERSION))));
+  assert.deepEqual([back.templates.TA.version, back.dayVersions[cayo], back.sessions.P4.decision.choice], [2, null, 'save']);
+  console.log('OK: P-19 · resumen honesto, guardar/mantener, versiones, día de Cayo restaurable, idempotente, cargas reales por serie y sugerencia aparte');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));

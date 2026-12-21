@@ -354,7 +354,7 @@ function vHoy() {
   if (open && !open.stale && !open.dayId && !open.plan?.length) return h + '<h1>Sesión libre</h1>'+mapCard()+weekCard(t);
   if(prefs().name||prefs().objective)h+=`<p class="tiny">${[prefs().name,prefs().objective].filter(Boolean).map(esc).join(' · ')}</p>`;
   const live = open && !open.stale && (open.dayId || open.plan?.length) ? open : null;
-  const nx = live?.dayId || UI.hoyDay || E.nextRefDay(ST), plan = E.planDay(ST, nx, t);
+  const nx = live?.dayId || UI.hoyDay || E.nextRefDay(ST), plan = E.planDayFor(ST, nx, t);
   if (live && !live.dayId) plan.day = { name: live.name || 'Entrenamiento' };
   if(live?.plan?.length) {
     plan.items=live.plan;
@@ -362,6 +362,8 @@ function vHoy() {
   }
   h += `<div class="dayhead" ><div class="row between"><span class="kicker">${live ? 'En curso' : 'Hoy toca'}</span>${mesoBadge(plan.meso)}</div><h1>${esc(plan.day.name)}</h1>
     <div class="sub">${plural(plan.items.length, 'ejercicio', 'ejercicios')} · ${plan.total} series · ~${plan.minutes} min</div></div>`;
+  if (!live && plan.personal) h += `<div class="card tight"><div class="kicker">Tu versión de este día</div><div class="row between wrap"><span class="sub">Usás los cambios que guardaste. La de Cayo sigue guardada.</span><button class="btn small ghost" data-a="dayOriginal" data-v="${esc(nx)}">Usar la original</button></div></div>`;
+  else if (!live && ST.dayVersions?.[nx] === null && Object.values(ST.templates).some(x => x.baseDayId === nx && !x.archived)) { const tv = Object.values(ST.templates).find(x => x.baseDayId === nx && !x.archived); h += `<div class="card tight"><div class="row between wrap"><span class="sub">Tenés una versión propia de este día guardada.</span><button class="btn small ghost" data-a="dayPersonal" data-v="${esc(tv.id)}">Usar mi versión</button></div></div>`; }
   if (!live) {
     const wp = R.planForDate(ST, t);
     if (wp?.split) h += `<div class="card tight"><div class="kicker">Tu plan · ${esc(wp.plan.name)}</div><div class="row between"><b>Hoy toca ${esc(R.SPLITS[wp.split].name)}</b><button class="btn small primary" data-a="prepOpen" data-v="${wp.split}">Preparar</button></div></div>`;
@@ -565,7 +567,7 @@ function vSession(open) {
   let n=0;
   for(const unit of sessionUnits(open,items)){
     const id=unit[0].slot; n++;
-    h+=`<div class="session-unit" data-unit="${esc(id)}"><button class="session-drag" data-handle data-a="moveMenu" data-v="${esc(id)}" aria-label="Mantener pulsado para reordenar; tocar para más opciones">⠿</button><div class="session-unit-content ${unit.length>1?'ss':''}">${unit.length>1?`<span class="tiny">Superserie ${tags[id][0]}</span>`:''}${unit.map(it=>sessionRow(open,it,sets,n,tags[it.slot])).join('')}${UI.moveMenu===id?`<div class="row wrap"><button class="btn small" data-a="moveUnit" data-v="${esc(id)}" data-dir="-1">↑ Subir</button><button class="btn small" data-a="moveUnit" data-v="${esc(id)}" data-dir="1">↓ Bajar</button></div>`:''}</div></div>`;
+    h+=`<div class="session-unit" data-unit="${esc(id)}"><button class="session-drag" data-handle data-a="moveMenu" data-v="${esc(id)}" aria-label="Mantener pulsado para reordenar; tocar para más opciones">⠿</button><div class="session-unit-content ${unit.length>1?'ss':''}">${unit.length>1?`<span class="tiny">Superserie ${tags[id][0]}</span>`:''}${unit.map(it=>sessionRow(open,it,sets,n,tags[it.slot])).join('')}${UI.moveMenu===id?`<div class="row wrap"><button class="btn small" data-a="moveUnit" data-v="${esc(id)}" data-dir="-1">↑ Subir</button><button class="btn small" data-a="moveUnit" data-v="${esc(id)}" data-dir="1">↓ Bajar</button>${unit.filter(it=>!sets.some(s=>s.slot===it.slot&&!s.warmup)).map(it=>`<button class="btn small ghost" data-a="omitExercise" data-v="${esc(it.slot)}" aria-label="Omitir hoy ${esc(E.exInfo(ST,it.ex).name)}">Omitir hoy${unit.length>1?' · '+esc(E.exInfo(ST,it.ex).name):''}</button>`).join('')}</div>`:''}</div></div>`;
   }
   const omitted=items.filter(it=>isOmitted(open,it.slot));
   if(omitted.length)h+=`<details class="card tight" open><summary>Omitidos hoy · ${omitted.length}</summary>${omitted.map(it=>`<div class="row between"><span>${esc(E.exInfo(ST,it.ex).name)}</span><button class="btn small" data-a="restoreExercise" data-v="${esc(it.slot)}">Recuperar</button></div>`).join('')}</details>`;
@@ -589,6 +591,7 @@ function machineRow(exId, readOnly = false) {
   return readOnly ? `<p class="tiny">${label}. Se cambia desde el registro de la serie.</p>`
     : `<button class="btn small block" style="margin:8px 0;text-align:left" data-a="machineSheet" data-v="${esc(exId)}">${label} ▾</button>`;
 }
+const lastActualsFor = (open, exId) => E.lastActuals(ST, exId, { excludeSession: open.id, prefer: sid => { const x = ST.sessions[sid]; return !!x && x.gymId === open.gymId && R.comparable(open, x); } });
 function initDraft(slot, exId) {
   const { open, it } = findItem(slot); if (!open) return;
   const done = E.sessionSets(ST, open.id).filter(s => s.slot === slot);
@@ -600,10 +603,18 @@ function initDraft(slot, exId) {
   if (cached && !ST.sets.some(s=>s.id===cached.setId)) {
     UI.draft={ ...cached, setId: 'T' + uid() }; saveDraft(); return;
   }
-  const lastSet = done.filter(s => s.exId === exId && !s.warmup && E.setKey(ST, s) === E.currentKey(ST, exId)).at(-1);
+  const mine = done.filter(s => s.exId === exId && !s.warmup && E.setKey(ST, s) === E.currentKey(ST, exId));
+  const lastSet = mine.at(-1);
   const sug = E.suggestion(ST, exId, it, { excludeSession: open.id });
-  UI.draft = lastSet
+  // P-19: la carga propuesta es la REAL de la última vez, serie por serie (1.ª con 1.ª, 2.ª con 2.ª…).
+  // Si hoy hay más series que entonces, sigue la última serie de hoy. La sugerencia es aparte.
+  const prev = lastActualsFor(open, exId), ref = prev?.sets[mine.length];
+  UI.draft = ref && !(it.warm && !lastSet)
+    ? { load: ref.load, reps: ref.reps, rir: null, fromPrev: { date: prev.date, n: mine.length + 1 } }
+    : lastSet
     ? { load: +lastSet.load || 0, reps: lastSet.reps, rir: null }
+    : prev && !(it.warm && !lastSet)
+    ? { load: prev.sets.at(-1).load, reps: prev.sets.at(-1).reps, rir: null, fromPrev: { date: prev.date, n: prev.sets.length } }
     : { load: sug.load ?? null, reps: sug.reps ?? it.lo ?? 10, rir: null };
   Object.assign(UI.draft, { setId: 'T' + uid(), sessionId: open.id, slot, exId, context: E.currentKey(ST, exId), warmup: !!it.warm && !lastSet, drops: [], pain: null, ignoreAdj: false });
   saveDraft();
@@ -724,6 +735,13 @@ function vLog() {
     h+=`<div class="prevline">Última serie · ${f(last.load)} ${esc(UNIT[ex.unit])} × ${last.reps} · RIR ${last.rir??'–'}</div>`;
   }
   else if (sug.prev) h += `<div class="prevline"><span class="sub">Sesión anterior · <b class="num" style="color:var(--ink)">${f(sug.prev.load)} × ${sug.prev.reps}</b>${sug.prev.rir != null ? ` · RIR ${sug.prev.rir}` : ''}</span><span class="msg">${esc(focusMsg(sug))}</span><span class="tiny">${esc(sug.why)}</span></div>`;
+  if (!open.deload && !d.warmup) { const pv = lastActualsFor(open, d.exId); if (pv) {
+    const nth = work.filter(x => x.exId === d.exId && E.setKey(ST, x) === E.currentKey(ST, d.exId)).length;
+    h += `<div class="prevline" data-last-actuals><span class="sub">Última vez · ${fshort(pv.date)}${pv.comparable ? '' : ' · otra rutina'} · ${pv.sets.map((x, i) => `<b class="num" style="${i === nth ? 'color:var(--ink)' : ''}">${f(x.load)}×${x.reps}</b>`).join(' · ')}</span>`;
+    const canApply = sug.load != null && !sug.painHold && (sug.load !== d.load || sug.reps !== d.reps);
+    if (canApply) h += `<span class="row between"><span class="tiny">Sugerencia: ${esc(focusMsg(sug))} → ${f(sug.load)} × ${sug.reps}</span><button class="btn small ghost" data-a="applySug">Aplicar sugerencia</button></span>`;
+    h += `</div>`;
+  } }
   else h += `<div class="prevline"><span class="msg">Primera vez</span><span class="tiny">${esc(sug.why)}</span></div>`;
   if (sug.alt && !work.length) h += `<div class="note"><b>Opción:</b> ${esc(sug.alt.why)} <button class="btn small" data-a="useAlt">Mantener ${f(sug.alt.load)}</button></div>`;
   if (sug.painHold) h += `<div class="note adj"><b>Molestias repetidas.</b> ${E.exposures(ST, d.exId).slice(-3).map(x => `${fshort(x.date)}: ${x.sets.filter(s => s.pain).map(s => s.pain).join(', ') || 'sin molestias'}`).join(' · ')}</div>`;
@@ -1527,33 +1545,50 @@ function comparison(all,unit){
 function prevComparable(se) {
   return Object.values(ST.sessions).filter(x => x.end && x.gymId === se.gymId && x.start < se.start && !x.deload && R.comparable(se, x)).sort((a, b) => b.start.localeCompare(a.start))[0] || null;
 }
+// P-19: compara el plan con lo que pasó. Solo cuenta como quitado lo que se omitió a propósito.
+function routineChanges(se) {
+  if (!se) return null;
+  const { items, sets } = sessionItems(se); if (!items.length) return null;
+  const final = items.map(it => ({ ...it, ex: sets.filter(s => s.slot === it.slot).at(-1)?.exId || it.ex, omitted: isOmitted(se, it.slot) }));
+  return { final, diff: R.sessionDiff(se.plan || [], final) };
+}
 function finishCard(id){
   const session=ST.sessions[id]; if(!session)return '';
-  const work=E.sessionSets(ST,id).filter(s=>!s.warmup);
+  const all=E.sessionSets(ST,id), work=all.filter(s=>!s.warmup), warm=all.filter(s=>s.warmup);
   const previous=prevComparable(session);
-  const improvements=[];
-  if(previous){
-    const past=E.sessionSets(ST,previous.id).filter(s=>!s.warmup);
-    for(const id of new Set(work.map(x=>x.exId))){
-      const xs=work.filter(x=>x.exId===id);
-      for(const x of xs){
-        const matched=past.filter(y=>y.exId===id && E.setKey(ST,y)===E.setKey(ST,x) && y.reps===x.reps && y.rir===x.rir);
-        if(!matched.length)continue;
-        const before=Math.max(...matched.map(y=>y.load));
-        if(x.load>before && before>0)improvements.push({id,diff:x.load-before,ratio:x.load/before,unit:x.unit,reps:x.reps});
-      }
-    }
-  }
-  const best=improvements.sort((a,b)=>b.ratio-a.ratio)[0];
+  const rc=routineChanges(session), items=rc?.final||[];
+  const st=it=>{ const n=work.filter(s=>s.slot===it.slot).length; return it.omitted ? (n?'parcial':'omitido') : n>=(it.sets||1) ? 'completo' : n ? 'parcial' : 'sin hacer'; };
+  const by=k=>items.filter(it=>st(it)===k);
   const records=work.filter(s=>E.prsForSet(ST,s).length);
-  return `${sheetHead('Sesión completada')}<div class="card"><span class="kicker">FORZA · ${fdate(session.date)}</span>
-  <h2>${esc(E.sessionName(session))}</h2>
-  <strong>${hms(E.sessionElapsed(session).ms)} · ${work.length} series</strong>
-  <p>${totals(work).map(([u,n])=>f(n)+' '+esc(UNIT[u])+' × reps').join(' · ')}</p>
+  const rests=work.filter(s=>Number.isInteger(s.restSeconds)).map(s=>s.restSeconds);
+  const restAvg=rests.length?Math.round(rests.reduce((a,b)=>a+b,0)/rests.length):null;
+  const exRows=items.map(it=>{ const xs=all.filter(s=>s.slot===it.slot); const ex=E.exInfo(ST,it.ex); return `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row between"><b>${esc(ex.name)}</b><span class="tiny">${st(it)}${it.free?' · agregado':''}</span></div>${xs.length?`<div class="tiny">${xs.map(s=>`${s.warmup?'aprox. ':''}${f(s.load)} ${esc(UNIT[s.unit]||'')} × ${s.reps}${s.rir!=null?` · RIR ${s.rir}`:''}`).join('<br>')}</div>`:''}</div>`; }).join('');
+  const D=rc?.diff, name=x=>esc(E.exInfo(ST,x).name);
+  let decide='';
+  if (session.decision) decide=`<p class="tiny">${session.decision.choice==='save'?'Cambios guardados en la rutina.':'Se mantuvo la rutina original.'}</p>`;
+  else if (D && (D.changed || (!session.templateId && !session.dayId && items.length))) {
+    const free=!session.templateId && !session.dayId;
+    const lines=[D.order?'Nuevo orden de ejercicios':'',...D.added.map(x=>'Agregado: '+name(x)),...D.swaps.map(x=>`Cambio: ${name(x.from)} → ${name(x.to)}`),...D.omitted.map(x=>'Quitado (lo omitiste): '+name(x))].filter(Boolean);
+    const pending=items.filter(it=>!it.omitted && st(it)==='sin hacer');
+    decide=`<div class="card"><h3>${free?'¿Guardar como rutina?':'¿Guardar estos cambios para la próxima?'}</h3>
+      ${lines.length?`<p class="sub">${lines.join('<br>')}</p>`:''}
+      ${pending.length?`<p class="tiny">Lo que quedó sin hacer (${pending.map(it=>name(it.ex)).join(', ')}) sigue en la rutina: no se quita solo.</p>`:''}
+      <p class="tiny">Se guardan los ejercicios y su prescripción, no las cargas de hoy. ${session.dayId?'La rutina de Cayo queda guardada y podés volver a ella.':''}</p>
+      <button class="btn primary block" data-a="routineSave" data-v="${esc(id)}">${free?'Guardar como rutina nueva':'Guardar cambios en la rutina'}</button>
+      <button class="btn ghost block" style="margin-top:8px" data-a="routineKeep" data-v="${esc(id)}">${free?'No guardar':'Mantener rutina original'}</button></div>`;
+  }
+  return `${sheetHead('Sesión')}<div class="card" style="border-color:var(--accent)"><span class="kicker">FORZA · ${fdate(session.date)}</span>
+  <h2 style="color:var(--accent);font-family:var(--disp);letter-spacing:.02em">¡ENTRENAMIENTO COMPLETADO!</h2>
+  <p class="sub">${esc(E.sessionName(session))}</p>
+  <div class="stats"><div class="stat"><b>${hms(E.sessionElapsed(session).ms)}</b><span>duración</span></div><div class="stat"><b>${work.length}</b><span>series de trabajo</span></div><div class="stat"><b>${warm.length}</b><span>aprox.</span></div></div>
+  <p class="tiny">${[[by('completo').length,'completo','completos'],[by('parcial').length,'parcial','parciales'],[by('omitido').length,'omitido','omitidos'],[by('sin hacer').length,'sin hacer','sin hacer'],[items.filter(it=>it.free).length,'agregado','agregados']].filter(x=>x[0]).map(([n,a,b])=>`${n} ${n===1?a:b}`).filter(Boolean).join(' · ')}</p>
+  <p>${totals(work).map(([u,n])=>f(n)+' '+esc(UNIT[u])+' × reps').join(' · ')||'Sin series de trabajo'}</p>
+  ${restAvg!=null?`<p class="tiny">Descanso medido promedio: ${msShort(restAvg)} (${rests.length} descansos)</p>`:''}
   ${previous?`<p class="tiny">Frente al ${fdate(previous.date)} · ${work.length} series vs. ${E.sessionSets(ST,previous.id).filter(s=>!s.warmup).length}</p>`:''}
-  ${best?`<p class="pill">↑ ${esc(E.exInfo(ST,best.id).name)} +${f(best.diff)} ${esc(UNIT[best.unit])} × ${best.reps}</p>`:''}
-  ${records.length?`<h3>★ Series con récord · ${records.length}</h3>${records.map(s=>`<p>${esc(E.exInfo(ST,s.exId).name)} · ${f(s.load)} ${esc(UNIT[s.unit])} × ${s.reps}</p>`).join('')}`:''}</div>
-  <button class="btn block primary" data-a="viewDay" data-v="${esc(id)}">Ver series y corregir</button>`;
+  ${records.length?`<h3>★ Récords · ${records.length}</h3>${records.map(s=>`<p>${esc(E.exInfo(ST,s.exId).name)} · ${f(s.load)} ${esc(UNIT[s.unit])} × ${s.reps}</p>`).join('')}`:''}
+  <details><summary>Ver ejercicios y series</summary>${exRows}</details></div>
+  ${decide}
+  <button class="btn block" data-a="viewDay" data-v="${esc(id)}">Ver series y corregir</button>`;
 }
 
 const A = {
@@ -1584,7 +1619,7 @@ const A = {
   update: () => applyUpdate(),
   checkUpdate: () => checkUpdate(true),
   pickDay: el => { UI.hoyDay = el.dataset.v === E.nextRefDay(ST) ? null : el.dataset.v; render(); },
-  planWhy: el => { const plan = E.planDay(ST, UI.hoyDay || E.nextRefDay(ST), today()); openSheet('planWhy', { it: plan.items[+el.dataset.v] }); },
+  planWhy: el => { const plan = E.planDayFor(ST, UI.hoyDay || E.nextRefDay(ST), today()); openSheet('planWhy', { it: plan.items[+el.dataset.v] }); },
   mapList: () => { UI.mapList = !UI.mapList; render(); },
   muscleTap: el => openSheet('muscle', { m: el.dataset.v }),
   start: async el => {
@@ -1592,9 +1627,9 @@ const A = {
     const cur = E.openSession(ST);
     if (cur && !cur.stale) { if (!armed(el, 'Tocá otra vez: cierra la sesión en curso')) return; await emit('SESSION_END', { id: cur.id, note: 'Cerrada al empezar otra' }); }
     const dayId = el.dataset.v === undefined ? (UI.hoyDay || E.nextRefDay(ST)) : (el.dataset.v || null), t = today();
-    const p = dayId ? E.planDay(ST, dayId, t) : null;
+    const p = dayId ? E.planDayFor(ST, dayId, t) : null;
     UI.hoyDay = null; UI.screen = 'session'; UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); stopTimer();
-    await emit('SESSION_START', { id: 'S' + uid(), date: t, dayId, plan: p ? p.items : [], gymId: ST.settings.activeGym, mesoWeek: p?.meso.week || null, deload: !!p?.meso.deload });
+    await emit('SESSION_START', { id: 'S' + uid(), date: t, dayId, plan: p ? p.items : [], gymId: ST.settings.activeGym, mesoWeek: p?.meso.week || null, deload: !!p?.meso.deload, ...(p?.personal ? { templateId: p.personal } : {}) });
     keepAwake(); window.scrollTo(0, 0);
   },
   endStale: () => { const o = E.openSession(ST); if (o) emit('SESSION_END', { id: o.id, note: 'Cerrada después' }); },
@@ -1667,7 +1702,11 @@ const A = {
     const wasWarm = d.warmup;
     // nuevo borrador para la próxima serie (los valores se conservan)
     Object.assign(d, { setId: 'T' + uid(), drops: [], pain: null, rir: null, ignoreAdj: false, extraSet: false });
-    if (wasWarm) { d.warmup = false; const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: open.id }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } }
+    // P-19: la próxima serie de trabajo propone la carga real de esa misma serie la última vez.
+    const pv = open.deload ? null : lastActualsFor(open, d.exId), nth = E.sessionSets(ST, open.id).filter(s => s.slot === d.slot && s.exId === d.exId && !s.warmup && E.setKey(ST, s) === E.currentKey(ST, d.exId)).length;
+    if (wasWarm) d.warmup = false;
+    if (pv?.sets[nth]) Object.assign(d, { load: pv.sets[nth].load, reps: pv.sets[nth].reps, fromPrev: { date: pv.date, n: nth + 1 } });
+    else { d.fromPrev = null; if (wasWarm) { const sug = E.suggestion(ST, d.exId, findItem(d.slot).it, { excludeSession: open.id }); if (sug.load != null) { d.load = sug.load; d.reps = sug.reps; } } }
     if(calf)d.calf.setId='T'+uid();
     saveDraft();
     const undo = { a: 'undoSet', v: calf?id+','+calf.setId:id, label: 'Deshacer' };
@@ -1762,6 +1801,34 @@ const A = {
     toast(`${E.exInfo(ST, from).name}: no disponible en ${g.name}`);
   },
   endSheet: () => openSheet('end', { fb: {}, note: '' }),
+  applySug: () => { readDraftInputs(); const { open, it } = findItem(UI.draft.slot); if (!open) return; const sug = E.suggestion(ST, UI.draft.exId, it, { excludeSession: open.id }); if (sug.load == null) return; Object.assign(UI.draft, { load: sug.load, reps: sug.reps, fromPrev: null }); saveDraft(); render(); toast('Sugerencia aplicada: podés cambiarla'); },
+  dayOriginal: async el => { await emit('DAY_VERSION', { dayId: el.dataset.v, templateId: null }, { silent: true }); toast('Vuelve la rutina original de Cayo. Tu versión queda guardada'); render(); },
+  dayPersonal: async el => { const t = ST.templates[el.dataset.v]; if (!t) return; await emit('DAY_VERSION', { dayId: t.baseDayId, templateId: t.id }, { silent: true }); toast('Usás tu versión de este día'); render(); },
+  routineSave: async el => {
+    const id = el.dataset.v, se = ST.sessions[id]; if (!se || se.decision || UI.deciding) return;
+    const r = routineChanges(se); if (!r) return;
+    if (!r.diff.changed && (se.templateId || se.dayId)) return toast('No hubo cambios para guardar');
+    if (!R.itemsFromSession(r.final).length) return toast('No hay ejercicios para guardar');
+    UI.deciding = true; el.disabled = true;
+    try {
+      const now = new Date().toISOString(), items = R.itemsFromSession(r.final);
+      let tid, label;
+      if (se.templateId && ST.templates[se.templateId] && !ST.templates[se.templateId].baseDayId) {
+        const t = ST.templates[se.templateId]; tid = t.id; label = `«${t.name}» actualizada (versión ${(t.version || 1) + 1}). Las sesiones anteriores no cambian`;
+        await emitMany([['TEMPLATE', { id: tid, items, version: (t.version || 1) + 1, updated: now }], ['SESSION_DECISION', { sessionId: id, choice: 'save', templateId: tid }]], { silent: true });
+      } else if (se.dayId) {
+        const day = E.refDay(se.dayId); tid = 'D-' + se.dayId; const t = ST.templates[tid];
+        label = `Guardada tu versión de ${day?.name || 'este día'}. La de Cayo sigue disponible`;
+        await emitMany([['TEMPLATE', { id: tid, name: `${day?.name || 'Día'} · mi versión`, baseDayId: se.dayId, items, version: (t?.version || 0) + 1, updated: now, archived: false, ...(t ? {} : { created: now }) }], ['DAY_VERSION', { dayId: se.dayId, templateId: tid }], ['SESSION_DECISION', { sessionId: id, choice: 'save', templateId: tid }]], { silent: true });
+      } else {
+        tid = 'T-' + id; label = 'Guardada en Mis rutinas';
+        await emitMany([['TEMPLATE', { id: tid, name: se.name || (se.split && R.SPLITS[se.split]?.name) || 'Mi rutina', split: se.split || null, items, version: 1, created: now, updated: now }], ['SESSION_DECISION', { sessionId: id, choice: 'save', templateId: tid }]], { silent: true });
+      }
+      toast(label); renderSheet();
+    } catch { toast('No se pudo guardar la rutina. Tu sesión está a salvo.'); el.disabled = false; }
+    finally { UI.deciding = false; }
+  },
+  routineKeep: async el => { const id = el.dataset.v; if (!ST.sessions[id] || ST.sessions[id].decision) return; await emit('SESSION_DECISION', { sessionId: id, choice: 'keep' }, { silent: true }); toast('La rutina queda como estaba. La sesión quedó registrada'); renderSheet(); },
   fb: el => { readSheetFields(); const fb = UI.sdraft.fb; const m = el.dataset.m; fb[m] = { ...(fb[m] || {}), [el.dataset.q]: +el.dataset.v }; renderSheet(); },
   endSession: async el => {
     readSheetFields();

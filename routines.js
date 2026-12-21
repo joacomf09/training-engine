@@ -181,3 +181,22 @@ export function validateItem(it) {
 export function toSessionPlan(items, name) {
   return items.map(it => ({ ex: it.ex, sets: it.sets, lo: it.lo, hi: it.hi, rir: it.rir, rest: it.rest, note: it.note || '', why: it.why || name }));
 }
+
+// ---------- P-19 · cambios de la sesión frente al plan ----------
+// finalItems: ítems de la sesión en su orden final, con { slot, ex (el ejecutado), omitted, free }.
+// Solo lo omitido a propósito se quita; lo que quedó sin hacer por tiempo sigue en la rutina.
+export function sessionDiff(plan, finalItems) {
+  const orig = (plan || []).map((it, i) => ({ ...it, slot: 'i' + i }));
+  const kept = finalItems.filter(it => !it.omitted);
+  const origSlots = orig.map(o => o.slot);
+  const finalOrig = kept.filter(it => origSlots.includes(it.slot)).map(it => it.slot);
+  const expected = origSlots.filter(s => finalOrig.includes(s));
+  const order = finalOrig.join() !== expected.join();
+  const omitted = finalItems.filter(it => it.omitted && origSlots.includes(it.slot)).map(it => orig.find(o => o.slot === it.slot).ex);
+  const added = kept.filter(it => !origSlots.includes(it.slot)).map(it => it.ex);
+  const swaps = kept.filter(it => origSlots.includes(it.slot)).map(it => ({ from: orig.find(o => o.slot === it.slot).ex, to: it.ex })).filter(x => x.from !== x.to);
+  return { order, omitted, added, swaps, changed: order || !!omitted.length || !!added.length || !!swaps.length };
+}
+export function itemsFromSession(finalItems) {
+  return finalItems.filter(it => !it.omitted).map(it => ({ ex: it.ex, sets: it.sets || 3, lo: it.lo ?? 8, hi: it.hi ?? 12, rir: it.rir ?? 1, ...(it.rest ? { rest: it.rest } : {}), note: it.note || '' }));
+}

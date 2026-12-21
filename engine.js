@@ -340,6 +340,24 @@ export function weekHistory(state, weeks = 8, today) {
 // Plan del día. Orden: fijos → accesorios de la última vez que hiciste ese día → resto del repertorio de Cayo
 // (por frecuencia). Objetivo por músculo = foco del día × semana del bloque + ajuste por sensaciones + prioridad,
 // recortado por el tope semanal. Tope de tiempo: compuestos ~3,5 min por serie, aislamiento ~2,5.
+// P-19: el día de Cayo con versión personal usa los ejercicios y la prescripción de esa versión;
+// la periodización (descarga y RIR del mesociclo) sigue aplicándose. Sin versión: plan original.
+export function planDayFor(state, dayId, date) {
+  const base = planDay(state, dayId, date); if (!base) return base;
+  const tid = state.dayVersions?.[dayId], t = tid && state.templates?.[tid];
+  if (!t || t.archived || !t.items?.length) return base;
+  const mi = base.meso;
+  const items = t.items.map(it => ({ ...it, sets: mi?.deload ? Math.max(1, Math.ceil(it.sets / 2)) : it.sets, rir: Math.min(4, (it.rir ?? 1) + (mi?.rirAdj || 0)), deload: !!mi?.deload, personal: true }));
+  return { ...base, items, total: items.reduce((n, x) => n + (x.sets || 0), 0), personal: t.id, personalName: t.name };
+}
+// P-19: cargas reales de la última vez, serie por serie (solo trabajo, mismo contexto de máquina/unidad/gimnasio).
+// Prefiere la última sesión comparable; si en esa se omitió el ejercicio, usa el último historial disponible.
+export function lastActuals(state, exId, { excludeSession = null, prefer = null } = {}) {
+  const xs = exposures(state, exId).filter(x => x.sessionId !== excludeSession);
+  if (!xs.length) return null;
+  const pick = (prefer && [...xs].reverse().find(x => prefer(x.sessionId))) || xs.at(-1);
+  return { sessionId: pick.sessionId, date: pick.date, comparable: !!(prefer && prefer(pick.sessionId)), sets: pick.sets.map(s => ({ load: +s.load || 0, reps: s.reps, rir: s.rir ?? null })) };
+}
 export function planDay(state, dayId, date) {
   const day = refDay(dayId); if (!day) return null;
   const S = state.settings, gym = activeGym(state);
@@ -413,7 +431,7 @@ export function weekStart(s) { const d = parseYmd(s); const wd = (d.getDay() + 6
 // ---------- replay ----------
 export function replay(events) {
   const st = {
-    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, templates: {}, weekPlans: {}, routines: {}, activeRoutine: null,
+    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, templates: {}, weekPlans: {}, dayVersions: {}, routines: {}, activeRoutine: null,
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
@@ -429,6 +447,10 @@ export function replay(events) {
       case 'EXERCISE': st.customEx[p.id] = { ...(st.customEx[p.id] || {}), ...p }; break;
       // P-18: rutinas guardadas y planes semanales. Un evento con el mismo id reemplaza la versión anterior.
       case 'TEMPLATE': st.templates[p.id] = { ...(st.templates[p.id] || {}), ...p }; break;
+      // P-19: versión personal de un día de Cayo (null = volver a la original; la versión queda guardada).
+      case 'DAY_VERSION': if (p.dayId) st.dayVersions[p.dayId] = p.templateId || null; break;
+      // P-19: la decisión sobre la rutina al cerrar es única por sesión (una confirmación repetida no hace nada).
+      case 'SESSION_DECISION': { const se = st.sessions[p.sessionId]; if (se && !se.decision) se.decision = { choice: p.choice, templateId: p.templateId || null, ts: ev.ts }; break; }
       case 'WEEK_PLAN': if (p.active) for (const w of Object.values(st.weekPlans)) w.active = false; st.weekPlans[p.id] = { ...(st.weekPlans[p.id] || {}), ...p }; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
