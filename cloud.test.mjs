@@ -14,6 +14,8 @@ const fakeFetch = async (url, init = {}) => {
   const u = new URL(url);
   if (u.pathname === '/auth/v1/otp') return res(200, {});
   if (u.pathname === '/auth/v1/verify') return JSON.parse(init.body).token === '123456' ? res(200, { access_token: 'AT1', refresh_token: 'RT1', expires_in: expired ? -100 : 3600, user: { id: 'u1', email: 'prueba@example.com' } }) : res(403, { msg: 'Token has expired or is invalid' });
+  if (u.pathname === '/auth/v1/token' && u.search.includes('pkce')) return res(200, { access_token: 'GA', refresh_token: 'GR', expires_in: 3600, user: { id: 'g1', email: 'google@example.com' } });
+  if (u.pathname === '/auth/v1/user') return res(200, { id: 'u1', email: 'prueba@example.com' });
   if (u.pathname === '/auth/v1/token') return res(200, { access_token: 'AT2', refresh_token: 'RT2', expires_in: 3600, user: { id: 'u1' } });
   if (u.pathname === '/auth/v1/logout') return res(204);
   if (u.pathname === '/rest/v1/backups') {
@@ -61,12 +63,73 @@ await c2.list();
 assert.equal(calls.at(-1).headers.Authorization, 'Bearer AT2');
 assert.equal(c2.session().refresh_token, 'RT2');
 
-// Vuelta de Google y cierre de sesión.
-const c3 = createCloud({ url: 'https://demo.supabase.co', anonKey: 'k', fetchFn: fakeFetch, storage: mem() });
-assert.equal(c3.handleRedirect('#error=access_denied'), null);
-assert.equal(c3.handleRedirect('#access_token=G1&refresh_token=GR&expires_in=3600&token_type=bearer').access_token, 'G1');
-assert.match(c3.googleUrl('https://joacomf09.github.io/training-engine/'), /provider=google&redirect_to=https%3A%2F%2Fjoacomf09/);
+// Vuelta de Google (PKCE + estado propio) y cierre de sesión.
+const pk = mem();
+const c3 = createCloud({ url: 'https://demo.supabase.co', anonKey: 'k', fetchFn: fakeFetch, storage: mem(), pkceStorage: pk });
+assert.equal(await c3.handleRedirect('https://joacomf09.github.io/training-engine/'), null, 'sin código no hay nada que hacer');
+await assert.rejects(c3.handleRedirect('https://x/#access_token=G1&refresh_token=GR&expires_in=3600'), /PKCE/, 'tokens sueltos en la dirección se rechazan (alguien podría meterte en su cuenta)');
+assert.equal(c3.session(), null);
+const gurl = new URL(await c3.googleUrl('https://joacomf09.github.io/training-engine/'));
+assert.equal(gurl.searchParams.get('provider'), 'google');
+assert.equal(gurl.searchParams.get('code_challenge_method'), 's256');
+const back = new URL(gurl.searchParams.get('redirect_to'));
+assert.equal(back.origin + back.pathname, 'https://joacomf09.github.io/training-engine/');
+const fs = back.searchParams.get('fs'); assert.ok(fs && fs === pk.get().state);
+const { createHash } = await import('node:crypto');
+assert.equal(gurl.searchParams.get('code_challenge'), createHash('sha256').update(pk.get().verifier).digest('base64url'), 'desafío = SHA-256 del verificador');
+const saved = pk.get();
+await assert.rejects(c3.handleRedirect(`${back.origin}${back.pathname}?code=C1&fs=otro`), /estado/, 'estado distinto: rechazado');
+assert.equal(pk.get(), null, 'el verificador se usa una sola vez');
+pk.set(saved);
+const gs = await c3.handleRedirect(`${back.origin}${back.pathname}?code=C1&fs=${fs}`);
+const tok = calls.filter(x => x.url.includes('grant_type=pkce')).at(-1);
+assert.deepEqual(tok.body, { auth_code: 'C1', code_verifier: saved.verifier });
+assert.equal(gs.user_id, 'g1', 'la sesión de Google guarda la cuenta, no null');
+assert.equal(gs.email, 'google@example.com');
 await c3.signOut();
 assert.equal(c3.session(), null);
 await assert.rejects(c3.list(), /Sin sesión/);
-console.log('OK: nube opcional, código por email, Google, versiones, confirmación remota, renovación y cierre de sesión');
+
+// ---------- P0 auditoría 10:49: una renovación en curso no resucita la sesión cerrada ----------
+{
+  let release; const gate = new Promise(r => { release = r; }); let refreshCalls = 0;
+  const slowFetch = async (url, init) => {
+    if (new URL(url).pathname === '/auth/v1/token' && url.includes('refresh_token')) { refreshCalls++; await gate; }
+    return fakeFetch(url, init);
+  };
+  const c4 = createCloud({ url: 'https://demo.supabase.co', anonKey: 'k', fetchFn: slowFetch, storage: mem() });
+  expired = true; await c4.verifyCode('prueba@example.com', '123456'); expired = false;
+  const before = calls.length;
+  const pending = [c4.list(), c4.list()];
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(refreshCalls, 1, 'dos pedidos simultáneos comparten una sola renovación');
+  await c4.signOut();
+  release();
+  const results = await Promise.allSettled(pending);
+  assert.ok(results.every(x => x.status === 'rejected'), 'lo que empezó antes de cerrar sesión no entrega datos');
+  assert.equal(c4.session(), null, 'la renovación tardía no restaura la sesión');
+  assert.equal(calls.slice(before).filter(x => x.url.includes('/rest/v1/')).length, 0, 'ni consulta datos con el token viejo');
+  await assert.rejects(c4.list(), /Sin sesión/);
+}
+// Cuenta esperada: si la sesión activa no es la dueña de los datos locales, no sube ni lista.
+{
+  const c5 = createCloud({ url: 'https://demo.supabase.co', anonKey: 'k', fetchFn: fakeFetch, storage: mem() });
+  await c5.verifyCode('prueba@example.com', '123456');
+  const n = calls.length;
+  await assert.rejects(c5.upload(backup, { sets: 1 }, 'otra-cuenta'), /esperada/);
+  await assert.rejects(c5.list('otra-cuenta'), /esperada/);
+  assert.equal(calls.length, n, 'no se habló con la nube');
+  assert.ok(Array.isArray(await c5.list('u1')));
+  // Una renovación que devuelve otra cuenta no reemplaza la sesión.
+  const st = mem(); st.set({ access_token: 'A', refresh_token: 'R', expires_at: 0, user_id: 'u9', email: null });
+  const c6 = createCloud({ url: 'https://demo.supabase.co', anonKey: 'k', fetchFn: fakeFetch, storage: st });
+  await assert.rejects(c6.list(), /otra cuenta|cambió/);
+  assert.equal(st.get().user_id, 'u9', 'la sesión no pasa a otra cuenta');
+  // Sesión guardada sin cuenta (versiones anteriores de Google): se descarta.
+  const st2 = mem(); st2.set({ access_token: 'A', refresh_token: 'R', expires_at: now() + 999, user_id: null });
+  const c7 = createCloud({ url: 'https://demo.supabase.co', anonKey: 'k', fetchFn: fakeFetch, storage: st2 });
+  assert.equal(c7.session(), null);
+  await assert.rejects(c7.list(), /Sin sesión/);
+}
+function now() { return Math.floor(Date.now() / 1000); }
+console.log('OK: nube opcional, código por email, Google con PKCE, versiones, confirmación remota, renovación única, cierre de sesión sin carreras y cuenta esperada');
