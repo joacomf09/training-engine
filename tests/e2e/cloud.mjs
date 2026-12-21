@@ -67,5 +67,13 @@ R.cerrarSesionConservaDatos = (await counts(p3)).series === 1 && await p3.evalua
 await p3.context().setOffline(true);
 await p3.click('nav [data-v=hoy]'); await p3.waitForTimeout(300); await p3.click('#cta button').catch(() => {}); await p3.waitForTimeout(400);
 R.offlineSinNube = await p3.isVisible('.item');
+// Teléfono compartido: el teléfono 1 ya subió con A; B inicia sesión ahí y debe confirmar.
+await datos(p1); await p1.click('[data-a=cloudOut]'); await p1.waitForTimeout(300);
+await login(p1, 'b@example.com');
+const antesB = rows.filter(r => r.user_id === 'u2').length;
+await p1.click('[data-a=cloudUpload]'); await p1.waitForTimeout(400);
+R.compartidoPideConfirmar = rows.filter(r => r.user_id === 'u2').length === antesB && /otra vez/.test(await p1.textContent('[data-a=cloudUpload]'));
+await p1.click('[data-a=cloudUpload]'); await p1.waitForTimeout(600);
+R.compartidoConfirmadoSube = rows.filter(r => r.user_id === 'u2').length === antesB + 1;
 R.errores = errs;
 console.log(JSON.stringify(R, null, 1)); await b.close();

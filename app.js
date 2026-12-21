@@ -1408,9 +1408,12 @@ const A = {
   cloudGoogle: () => { location.href = CLOUD.googleUrl(location.origin + location.pathname); },
   cloudOut: async () => { await CLOUD.signOut(); UI.cloud = {}; render(); toast('Sesión cerrada. Tus datos siguen en el teléfono'); },
   cloudList: async () => { try { UI.cloud = { ...UI.cloud, list: await CLOUD.list() }; render(); } catch (e) { cloudErr(e); } },
-  cloudUpload: async () => {
+  cloudUpload: async el => {
+    // Teléfono compartido: si los datos de este teléfono ya se subieron con otra cuenta, pedir confirmación.
+    const s = CLOUD.session(), owner = LS.get('cloud.owner');
+    if (owner && s && owner.id !== (s.user_id || s.email) && !armed(el, `Ya se subieron con ${owner.email || 'otra cuenta'}: tocá otra vez para subir a esta`)) return;
     const evs = EVENTS.filter(e => e.type !== 'PHOTO');
-    try { const r = await CLOUD.upload(E.makeBackup(evs, APP_VERSION), { sets: ST.sets.length, photos: false, device: navigator.platform || null }); await emit('BACKUP', { events: evs.length, via: 'nube', photos: false }, { silent: true }); UI.cloud = { ...UI.cloud, list: await CLOUD.list() }; render(); toast('Copia guardada y confirmada en la nube: ' + new Date(r.created_at).toLocaleTimeString('es-ES')); }
+    try { const r = await CLOUD.upload(E.makeBackup(evs, APP_VERSION), { sets: ST.sets.length, photos: false, device: navigator.platform || null }); LS.set('cloud.owner', { id: s?.user_id || s?.email, email: s?.email || null }); await emit('BACKUP', { events: evs.length, via: 'nube', photos: false }, { silent: true }); UI.cloud = { ...UI.cloud, list: await CLOUD.list() }; render(); toast('Copia guardada y confirmada en la nube: ' + new Date(r.created_at).toLocaleTimeString('es-ES')); }
     catch (e) { cloudErr(e); }
   },
   cloudRestore: async el => { try { const evs = E.parseBackup(JSON.stringify(await CLOUD.get(el.dataset.v))); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { cloudErr(e); } },
