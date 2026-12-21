@@ -130,6 +130,18 @@ button.rowbtn{width:100%;background:none;border:0;border-bottom:1px solid var(--
 .swclock.paused{opacity:.45}
 .prog{height:6px;border-radius:4px;background:var(--soft);overflow:hidden;margin:8px 0 12px}.prog i{display:block;height:100%;background:var(--accent)}
 .list{display:flex;flex-direction:column;gap:8px}
+/* Sesión: asa de arrastre fuera del botón de abrir; swipe en tarjetas sin series de trabajo. */
+.session-unit{display:flex;align-items:stretch;gap:6px;min-width:0}
+.session-unit-content{flex:1;min-width:0}
+.session-drag{flex:0 0 36px;min-height:44px;background:var(--card2);border:1px solid var(--line);border-radius:12px;color:var(--sub);font-size:1.55rem;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.session-unit.dragging{outline:2px solid var(--hi);border-radius:var(--r);opacity:.85}
+.session-unit.dragging .session-drag{background:var(--accent);color:var(--accent-ink);cursor:grabbing}
+.session-row{position:relative;overflow:hidden;border-radius:var(--r);touch-action:pan-y}
+.session-row .item{position:relative;z-index:1;touch-action:pan-y}
+.session-row .session-omit{position:absolute;inset:0 0 0 auto;width:84px;min-height:44px;border:0;border-radius:var(--r);background:var(--bad);color:var(--bg);font-weight:700}
+.session-row.swiped .item{transform:translateX(-84px)}
+.session-row .name{overflow-wrap:anywhere}
+.session-row .cnt{flex-shrink:0}
 .item{width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;gap:12px;align-items:center;min-height:68px}
 .item.done{border-color:color-mix(in srgb,var(--hi) 55%,var(--line))}
 .item .name{font-weight:700}

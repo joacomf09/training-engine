@@ -422,6 +422,12 @@ export function replay(events) {
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
       case 'SESSION_START': if (st.sessions[p.id]) break; st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, supersets: [], start: ev.ts, end: null, note: '' }; break;
+      case 'SESSION_LAYOUT': {
+        const se = st.sessions[p.sessionId]; if (!se || se.end) break;
+        const clean = xs => Array.isArray(xs) ? [...new Set(xs.filter(x => typeof x === 'string'))] : [];
+        se.layout = { order: clean(p.order), omitted: clean(p.omitted), extras: Array.isArray(p.extras) ? p.extras.filter(x=>x && typeof x.slot==='string' && x.slot.startsWith('x') && typeof x.ex==='string').map(x=>({slot:x.slot,ex:x.ex})) : [] };
+        break;
+      }
       case 'SUPERSET': { const se = st.sessions[p.sessionId]; if (se) { se.supersets = se.supersets.filter(x => x.a !== p.a && x.b !== p.b && x.a !== p.b && x.b !== p.a); if (!p.off) se.supersets.push({ a: p.a, b: p.b }); } break; }
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
@@ -490,6 +496,11 @@ export function sessionElapsed(session, now = new Date()) {
   return { ms: Math.max(0, ms), paused };
 }
 
+// Layout visual: las series conservan su slot original aunque cambie la posición.
+export function orderedSessionItems(items, layout = {}) {
+  const rank = new Map((layout.order || []).map((slot,i)=>[slot,i]));
+  return [...items].sort((a,b)=>(rank.get(a.slot)??Infinity)-(rank.get(b.slot)??Infinity));
+}
 export function sessionSets(state, sessionId) { return state.sets.filter(s => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq); }
 
 // ---------- series duras y conteo semanal ----------

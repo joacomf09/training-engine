@@ -4,7 +4,7 @@ import * as E from './engine.js';
 import { lineChart, barChart, areaChart, sparkArea } from './charts.js';
 import { muscleMap } from './body.js';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.6.3';
 const DB_NAME = 'training-engine', STORE = 'events';
 
 let db, EVENTS = [], ST = E.replay([]);
@@ -61,20 +61,40 @@ function openDB() {
 const tx = (mode, fn) => new Promise((res, rej) => { const t = db.transaction(STORE, mode); const s = t.objectStore(STORE); const out = fn(s); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abortada')); });
 const loadAll = () => tx('readonly', s => s.getAll());
 // La serie no figura como guardada hasta que la escritura local se confirma (oncomplete).
-async function emitMany(list, opts = {}) {
-  let seq = EVENTS.length ? EVENTS[EVENTS.length - 1].seq : 0;
-  const evs = list.map(([type, payload]) => ({ seq: ++seq, id: uid(), ts: new Date().toISOString(), type, payload, v: 1, subject_id: 'me' }));
-  await tx('readwrite', s => evs.forEach(e => s.put(e)));
-  EVENTS.push(...evs);
-  ST = E.replay(EVENTS);
-  if (!opts.silent) render();
-  return evs;
+let writeQueue = Promise.resolve();
+const queued = fn => { const run = writeQueue.then(fn, fn); writeQueue = run.catch(() => {}); return run; };
+function appendTx(list) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(STORE, 'readwrite'), s = t.objectStore(STORE);
+    let evs = [], last = 0;
+    const cur = s.openCursor(null, 'prev');
+    cur.onsuccess = () => {
+      last = cur.result ? cur.result.key : 0;
+      let seq = last;
+      evs = list.map(([type, payload]) => ({ seq: ++seq, id: uid(), ts: new Date().toISOString(), type, payload, v: 1, subject_id: 'me' }));
+      evs.forEach(e => s.add(e));
+    };
+    t.oncomplete = () => res({ evs, last }); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abortada'));
+  });
+}
+function emitMany(list, opts = {}) {
+  return queued(async () => {
+    const { evs, last } = await appendTx(list);
+    // Si otra pestaña escribió mientras tanto, la memoria se reconcilia con lo guardado.
+    if (last !== (EVENTS.length ? EVENTS[EVENTS.length - 1].seq : 0)) EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
+    else EVENTS.push(...evs);
+    ST = E.replay(EVENTS);
+    if (!opts.silent) render();
+    return evs;
+  });
 }
 const emit = (type, payload, opts) => emitMany([[type, payload]], opts);
-async function replaceAll(events) {
-  await tx('readwrite', s => { s.clear(); events.forEach(e => s.put(e)); });
-  EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
-  ST = E.replay(EVENTS);
+function replaceAll(events) {
+  return queued(async () => {
+    await tx('readwrite', s => { s.clear(); events.forEach(e => s.add(e)); });
+    EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
+    ST = E.replay(EVENTS);
+  });
 }
 
 // ---------- arranque ----------
@@ -91,7 +111,7 @@ async function boot() {
   if (open && !open.stale) {
     UI.screen = 'session';
     const d = LS.get('draft');
-    if (d && d.sessionId === open.id) { if (ST.sets.some(s=>s.id===d.setId) || (d.context && d.context !== E.currentKey(ST,d.exId))) initDraft(d.slot,d.exId);
+    if (d && d.sessionId === open.id && !(open.layout?.omitted || []).includes(d.slot)) { if (ST.sets.some(s=>s.id===d.setId) || (d.context && d.context !== E.currentKey(ST,d.exId))) initDraft(d.slot,d.exId);
       else { UI.draft=d; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
   }
   render(); checkUpdate();
@@ -138,7 +158,7 @@ const persistTimer = () => LS.set('timer', TM.end ? { ...TM } : null);
 function restoreTimer() {
   const t = LS.get('timer'); if (!t?.end) return;
   const open = E.openSession(ST);
-  if (!open || open.id !== t.sessionId || Date.now() - t.end > 180e3) return LS.set('timer', null);
+  if (!open || open.id !== t.sessionId || (open.layout?.omitted || []).includes(t.slot) || Date.now() - t.end > 180e3) return LS.set('timer', null);
   Object.assign(TM, t, { mode: t.mode === 'full' ? 'panel' : t.mode });
   if (Date.now() >= TM.end) TM.done = true;
 }
@@ -370,9 +390,60 @@ function sessionItems(open) {
     if(!sets.some(x=>x.slot===slot)&&!items.some(x=>x.slot===slot))items.push({slot,ex,free:true,sets:3,lo:8,hi:12,rir:1});
   }
   const extra = [...new Set(sets.filter(s => s.slot?.startsWith('x')).map(s => s.slot))].map(slot => ({ ex: sets.find(s => s.slot === slot).exId, slot, free: true, sets: 3, lo: 8, hi: 12, rir: 1 }));
-  return { day, items: [...items, ...extra], sets };
+  const all = [...items, ...extra];
+  for (const x of open.layout?.extras || []) if (!all.some(it=>it.slot===x.slot)) all.push({...x,free:true,sets:3,lo:8,hi:12,rir:1});
+  return { day, items: E.orderedSessionItems(all,open.layout), sets };
 }
-const partnerOf = (open, slot) => { const p = (open.supersets || []).find(x => x.a === slot || x.b === slot); return p ? (p.a === slot ? p.b : p.a) : null; };
+const isOmitted = (open, slot) => (open.layout?.omitted || []).includes(slot);
+const partnerOf = (open, slot) => { const p = (open.supersets || []).find(x => x.a === slot || x.b === slot); const other = p ? (p.a === slot ? p.b : p.a) : null; return other && !isOmitted(open,slot) && !isOmitted(open,other) ? other : null; };
+function sessionUnits(open, items) {
+  const out=[], seen=new Set();
+  for (const it of items) {
+    if (seen.has(it.slot) || isOmitted(open,it.slot)) continue;
+    const other=items.find(x=>x.slot===partnerOf(open,it.slot));
+    const unit=other?[it,other]:[it];
+    for(const x of unit)seen.add(x.slot);
+    out.push(unit);
+  }
+  return out;
+}
+function sessionRow(open,it,sets,n,tag) {
+  const canOmit=!sets.some(s=>s.slot===it.slot&&!s.warmup);
+  return `<div class="session-row" data-session-row="${esc(it.slot)}" data-can-omit="${canOmit}">${canOmit?`<button class="session-omit" data-a="omitExercise" data-v="${esc(it.slot)}" tabindex="-1">Omitir</button>`:''}${itemTile(open,it,sets,n,tag)}</div>`;
+}
+async function changeLayout(open, order, omitted, items) {
+  if(UI.layoutSaving || UI.saving || E.openSession(ST)?.id!==open.id) return;
+  UI.layoutSaving=true;
+  const scrollY=window.scrollY||0;
+  try {
+    await emit('SESSION_LAYOUT',{sessionId:open.id,order,omitted,extras:items.filter(i=>i.free).map(i=>({slot:i.slot,ex:i.ex}))},{silent:true});
+    render(); window.scrollTo(0,scrollY);
+    return true;
+  } catch { toast('No se pudo guardar el cambio'); render(); }
+  finally { UI.layoutSaving=false; }
+}
+async function moveSessionUnits(unitIds) {
+  const open=E.openSession(ST); if(!open)return;
+  const {items}=sessionItems(open), units=sessionUnits(open,items);
+  const byId=new Map(units.map(u=>[u[0].slot,u]));
+  if(unitIds.length!==units.length || new Set(unitIds).size!==units.length || unitIds.some(id=>!byId.has(id)))return render();
+  const order=[...unitIds.flatMap(id=>byId.get(id).map(it=>it.slot)), ...items.filter(it=>isOmitted(open,it.slot)).map(it=>it.slot)];
+  await changeLayout(open,order,open.layout?.omitted||[],items);
+}
+async function omitExercise(slot, restore=false) {
+  const open=E.openSession(ST); if(!open || UI.screen!=='session')return;
+  const {items,sets}=sessionItems(open);
+  if(!items.some(it=>it.slot===slot))return;
+  if(!restore && sets.some(s=>s.slot===slot&&!s.warmup))return toast('Este ejercicio tiene series guardadas');
+  const omitted=new Set(open.layout?.omitted||[]);
+  restore?omitted.delete(slot):omitted.add(slot);
+  const saved=await changeLayout(open,items.map(it=>it.slot),[...omitted],items);
+  if(saved){
+    if(!restore && TM.slot===slot && TM.sessionId===open.id) {stopTimer(); render();}
+    if(!restore)toast('Ejercicio omitido hoy','',{a:'restoreExercise',v:slot,label:'Deshacer'});
+    else toast('Ejercicio recuperado');
+  }
+}
 function ssTags(open, items) {
   const tags = {}; let g = 0;
   for (const it of items) { if (tags[it.slot]) continue; const p = partnerOf(open, it.slot); if (p) { const L = String.fromCharCode(65 + g++); tags[it.slot] = L + '1'; tags[p] = L + '2'; } }
@@ -392,7 +463,7 @@ function itemTile(open, it, sets, n, tag) {
 }
 function vSession(open) {
   const { day, items, sets } = sessionItems(open);
-  const planned = items.reduce((a, i) => a + (i.sets || 0), 0);
+  const planned = items.filter(it=>!isOmitted(open,it.slot)).reduce((a, i) => a + (i.sets || 0), 0);
   const work = sets.filter(s => !s.warmup).length;
   const el = E.sessionElapsed(open);
   const tags = ssTags(open, items);
@@ -400,15 +471,13 @@ function vSession(open) {
     <h1>${esc(day ? day.name : 'Sesión libre')}</h1>
     <div class="row wrap">${open.deload ? '<span class="pill blue">Descarga: mitad de series, lejos del fallo</span>' : ''}${open.mesoWeek ? `<span class="pill line">Semana ${open.mesoWeek}</span>` : ''}<span class="sub">${work} de ${planned} series · ${sets.filter(s => E.isHard(s, ST.settings)).length} duras${el.paused ? ' · en pausa' : ''}</span></div>
     <div class="prog"><i style="width:${planned ? Math.min(100, (work / planned) * 100) : 0}%"></i></div><div class="list">`;
-  const seen = new Set();
-  let n = 0;
-  for (const it of items) {
-    if (seen.has(it.slot)) continue;
-    n++;
-    const p = partnerOf(open, it.slot), other = p && items.find(x => x.slot === p);
-    if (other) { seen.add(other.slot); h += `<div class="ss"><span class="tiny">Superserie ${tags[it.slot][0]}</span>${itemTile(open, it, sets, n, tags[it.slot])}${itemTile(open, other, sets, n, tags[other.slot])}</div>`; }
-    else h += itemTile(open, it, sets, n);
+  let n=0;
+  for(const unit of sessionUnits(open,items)){
+    const id=unit[0].slot; n++;
+    h+=`<div class="session-unit" data-unit="${esc(id)}"><button class="session-drag" data-handle data-a="moveMenu" data-v="${esc(id)}" aria-label="Mantener pulsado para reordenar; tocar para más opciones">⠿</button><div class="session-unit-content ${unit.length>1?'ss':''}">${unit.length>1?`<span class="tiny">Superserie ${tags[id][0]}</span>`:''}${unit.map(it=>sessionRow(open,it,sets,n,tags[it.slot])).join('')}${UI.moveMenu===id?`<div class="row wrap"><button class="btn small" data-a="moveUnit" data-v="${esc(id)}" data-dir="-1">↑ Subir</button><button class="btn small" data-a="moveUnit" data-v="${esc(id)}" data-dir="1">↓ Bajar</button></div>`:''}</div></div>`;
   }
+  const omitted=items.filter(it=>isOmitted(open,it.slot));
+  if(omitted.length)h+=`<details class="card tight" open><summary>Omitidos hoy · ${omitted.length}</summary>${omitted.map(it=>`<div class="row between"><span>${esc(E.exInfo(ST,it.ex).name)}</span><button class="btn small" data-a="restoreExercise" data-v="${esc(it.slot)}">Recuperar</button></div>`).join('')}</details>`;
   h += `</div><button class="btn block" style="margin-top:12px" data-a="pickerAdd">+ Agregar ejercicio</button>
   <button class="btn primary block" style="margin-top:8px;min-height:56px" data-a="endSheet">Terminar sesión</button>
   <button class="btn ghost block danger" style="margin-top:6px" data-a="discard">Descartar sesión</button>`;
@@ -629,7 +698,7 @@ function sheetEnd() {
   const { items, sets, day } = sessionItems(open);
   const work = sets.filter(s => !s.warmup), hard = sets.filter(s => E.isHard(s, ST.settings));
   const planned = items.reduce((a, i) => a + (i.sets || 0), 0);
-  const missing = items.reduce((n,it)=>n+Math.max(0,(it.sets||0)-work.filter(x=>x.slot===it.slot).length),0);
+  const missing = items.filter(it=>!isOmitted(open,it.slot)).reduce((n,it)=>n+Math.max(0,(it.sets||0)-work.filter(x=>x.slot===it.slot).length),0);
   const omitted = items.filter(it => !work.some(s => s.slot === it.slot));
   const completed = items.filter(it => work.some(s => s.slot === it.slot));
   const prs = sets.filter(s => E.prsForSet(ST, s).length);
@@ -999,7 +1068,7 @@ function nextLabelAfter(open, slot, exId) {
   const done = sets.filter(s => s.slot === slot && !s.warmup).length;
   const name = E.exInfo(ST, exId).name;
   if (it && done < (it.sets || 0)) return `${name} · serie ${done + 1} de ${it.sets}`;
-  const nxt = items.find(x => sets.filter(s => s.slot === x.slot && !s.warmup).length < (x.sets || 0));
+  const nxt = items.find(x => !isOmitted(open,x.slot) && sets.filter(s => s.slot === x.slot && !s.warmup).length < (x.sets || 0));
   return nxt ? `Siguiente: ${E.exInfo(ST, nxt.ex).name}` : 'Último ejercicio hecho';
 }
 function goLog(slot, exId) { UI.tab="hoy"; initDraft(slot, exId); UI.slot = slot; UI.screen = 'log'; UI.needRir = false; UI.moreOpen = false; window.scrollTo(0, 0); render(); }
@@ -1132,7 +1201,11 @@ const A = {
   },
   endStale: () => { const o = E.openSession(ST); if (o) emit('SESSION_END', { id: o.id, note: 'Cerrada después' }); },
   resume: async () => { const o = E.openSession(ST); if (o) { await emit('SESSION_END', { id: o.id }); UI.screen = 'session'; await emit('SESSION_START', { id: 'S' + uid(), date: o.date, dayId: o.dayId, plan: o.plan, gymId: o.gymId, mesoWeek: o.mesoWeek, deload: o.deload }); } },
-  openEx: el => { ensureAudio(); const slot = el.dataset.v; if (UI.draft?.slot === slot && UI.draft.sessionId === E.openSession(ST)?.id) { UI.slot = slot; UI.screen = 'log'; window.scrollTo(0, 0); render(); } else goLog(slot); },
+  moveMenu: el=>{UI.moveMenu=UI.moveMenu===el.dataset.v?null:el.dataset.v;render();},
+  moveUnit: el=>{const open=E.openSession(ST);if(!open)return;const ids=sessionUnits(open,sessionItems(open).items).map(u=>u[0].slot),i=ids.indexOf(el.dataset.v),j=i+Number(el.dataset.dir);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];return moveSessionUnits(ids);},
+  omitExercise: el=>omitExercise(el.dataset.v),
+  restoreExercise: el=>omitExercise(el.dataset.v,true),
+  openEx: el => { ensureAudio(); const slot = el.dataset.v; if(isOmitted(E.openSession(ST)||{},slot))return; if (UI.draft?.slot === slot && UI.draft.sessionId === E.openSession(ST)?.id) { UI.slot = slot; UI.screen = 'log'; window.scrollTo(0, 0); render(); } else goLog(slot); },
   close: () => { readDraftInputs(); UI.screen = 'session'; window.scrollTo(0, 0); render(); },
   closeSheet: () => closeSheet(),
   step: () => {},
@@ -1150,6 +1223,7 @@ const A = {
     ensureAudio(); readDraftInputs();
     const d = UI.draft; const open = E.openSession(ST);
     if (!open) { UI.screen = null; return render(); }
+    if(isOmitted(open,d.slot))return toast('Recuperá el ejercicio para registrar una serie');
     if (open.gymId && open.gymId !== ST.settings.activeGym) return toast('Volvé al gimnasio de la sesión para guardar');
     if (d.context && d.context !== E.currentKey(ST, d.exId)) {
       initDraft(d.slot, d.exId); render(); return toast('Cambió el equipo. Revisá los valores antes de guardar.');
@@ -1342,6 +1416,70 @@ const A = {
 };
 
 // ---------- eventos ----------
+// Gestos de la lista de sesión. El asa tiene touch-action:none; las tarjetas mantienen scroll vertical.
+let sessionGesture=null, suppressSessionClick=0;
+function resetSessionGesture() {
+  const g=sessionGesture; if(!g)return;
+  clearTimeout(g.hold);
+  g.unit?.classList.remove('dragging');
+  g.row?.querySelector('.item')?.style.removeProperty('transform');
+  sessionGesture=null;
+}
+document.addEventListener('pointerdown',e=>{
+  if(UI.screen!=='session'||UI.layoutSaving||e.button!==0||!e.isPrimary)return;
+  const handle=e.target.closest('[data-handle]');
+  if(handle){
+    const unit=handle.closest('[data-unit]');
+    const g={id:e.pointerId,mode:'hold',unit,handle,x:e.clientX,y:e.clientY};
+    sessionGesture=g;
+    handle.setPointerCapture?.(e.pointerId);
+    g.hold=setTimeout(()=>{if(sessionGesture!==g||!unit.isConnected)return;g.mode='drag';unit.classList.add('dragging');try{if(!prefs().noVibration)navigator.vibrate?.(20)}catch{}},220);
+    return;
+  }
+  const row=e.target.closest('[data-session-row][data-can-omit="true"]');
+  if(!row||!e.target.closest('.item'))return;
+  sessionGesture={id:e.pointerId,mode:'swipe-wait',row,x:e.clientX,y:e.clientY,dx:0};
+});
+document.addEventListener('pointermove',e=>{
+  const g=sessionGesture;if(!g||g.id!==e.pointerId)return;
+  if(g.mode==='hold')return;
+  if(g.mode==='drag'){
+    if(!g.unit.isConnected)return resetSessionGesture();
+    e.preventDefault();
+    const list=g.unit.parentElement;
+    const siblings=[...list.querySelectorAll(':scope > [data-unit]')].filter(x=>x!==g.unit);
+    const target=siblings.find(x=>e.clientY<x.getBoundingClientRect().top+x.getBoundingClientRect().height/2);
+    if(target)list.insertBefore(g.unit,target);else if(siblings.length) siblings.at(-1).after(g.unit);
+    if(e.clientY<90)window.scrollBy(0,-14);else if(e.clientY>innerHeight-100)window.scrollBy(0,14);
+    return;
+  }
+  if(!g.row?.isConnected){resetSessionGesture();return;}
+  const dx=e.clientX-g.x,dy=e.clientY-g.y;
+  if(g.mode==='swipe-wait'){
+    if(Math.abs(dy)>12 && Math.abs(dy)>Math.abs(dx)){resetSessionGesture();return;}
+    if(dx<-12 && Math.abs(dx)>Math.abs(dy)*1.3){g.mode='swipe';g.row.setPointerCapture?.(e.pointerId);}
+    else if(dx>14){resetSessionGesture();return;}
+  }
+  if(g.mode==='swipe'){
+    e.preventDefault();g.dx=Math.min(0,Math.max(-120,dx));
+    g.row.querySelector('.item').style.transform=`translateX(${g.dx}px)`;
+  }
+},{passive:false});
+document.addEventListener('pointerup',e=>{
+  const g=sessionGesture;if(!g||g.id!==e.pointerId)return;
+  if(g.mode==='drag'&&g.unit.isConnected){
+    const ids=[...g.unit.parentElement.querySelectorAll(':scope > [data-unit]')].map(x=>x.dataset.unit);
+    suppressSessionClick=Date.now()+450;resetSessionGesture();moveSessionUnits(ids);return;
+  }
+  if(g.mode==='swipe'){
+    const slot=g.row.dataset.sessionRow,dx=g.dx; suppressSessionClick=Date.now()+450;resetSessionGesture();
+    if(dx<=-80)omitExercise(slot);else if(dx<=-35){g.row.classList.add('swiped');g.row.querySelector('.session-omit')?.setAttribute('tabindex','0');}
+    return;
+  }
+  resetSessionGesture();
+});
+document.addEventListener('pointercancel',e=>{if(sessionGesture?.id===e.pointerId){const drag=sessionGesture.mode==='drag';resetSessionGesture();if(drag)render();}});
+document.addEventListener('click',e=>{if(Date.now()<suppressSessionClick && e.target.closest('[data-unit]')){e.preventDefault();e.stopImmediatePropagation();}},true);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]');
   if (!el || el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
