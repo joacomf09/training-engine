@@ -1,0 +1,38 @@
+# Pruebas automáticas de FORZA en cada pull request a main.
+# Sin secretos, solo lectura del repositorio. Basado en la plantilla de Codex (FORZA/qa/ci.yml.example).
+name: FORZA
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Pruebas FORZA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Sintaxis
+        run: node --check app.js && cp app.js "$RUNNER_TEMP/app.mjs" && node --check "$RUNNER_TEMP/app.mjs"
+      - name: Pruebas (todas las *.test.mjs de la raíz)
+        run: |
+          set -e
+          for t in *.test.mjs; do echo "== $t"; node "$t"; done
+      - name: Versión coherente
+        run: |
+          app=$(sed -n "s/^export const APP_VERSION = '\(.*\)';/\1/p" app.js)
+          json=$(node -p "require('./version.json').version")
+          test "$app" = "$json" || { echo "APP_VERSION ($app) distinto de version.json ($json)"; exit 1; }
