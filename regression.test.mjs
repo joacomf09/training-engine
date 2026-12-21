@@ -213,5 +213,33 @@ await new Function(...Object.keys(data), source + `return (async () => {
   startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
   A.tSkip(); realTick(); assert.equal(burst.hidden,true,'saltar no dispara aviso');
   console.log('OK: aviso visual al vencer descanso, una vez y sin disparar al saltarlo');
+
+  // Descansos medidos: adelantado, vencimiento, ajuste posterior, aislamiento por ejercicio y restauración.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const restPlan = plan.slice(0, 2).map(x => ({...x, sets: 4, warm: false}));
+  await emit('SESSION_START', { id: 'descansos', dayId, date, plan: restPlan, gymId: 'g1' }, { silent: true });
+  goLog('i0'); const restEx = UI.draft.exId;
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  TM.startedAt = Date.now()-45000; await A.tSkip();
+  assert.equal(ST.sets.at(-1).restSeconds,45);
+  assert.deepEqual(E.restAverage(ST,restEx),{count:1,seconds:45});
+  await A.saveSet();
+  TM.end=Date.now()-1; TM.startedAt=TM.end-90000; realTick(); await writeQueue;
+  assert.deepEqual(E.restAverage(ST,restEx),{count:2,seconds:68});
+  TM.startedAt=Date.now()-105000; await A.tSkip();
+  assert.deepEqual(E.restAverage(ST,restEx),{count:2,seconds:75},'actualiza, no duplica el mismo descanso');
+  const beforeRest=E.restAverage(ST,restEx);
+  goLog('i1'); const otherEx=UI.draft.exId;
+  Object.assign(UI.draft,{load:60,reps:8,warmup:true}); await A.saveSet();
+  TM.startedAt=Date.now()-20000; await A.tSkip();
+  assert.equal(E.restAverage(ST,otherEx).seconds,null,'aproximación no cuenta');
+  assert.deepEqual(E.restAverage(ST,restEx),beforeRest);
+  await A.undoSet({dataset:{v:ST.sets.find(s=>s.exId===restEx&&s.restSeconds===105).id}});
+  assert.deepEqual(E.restAverage(ST,restEx),{count:1,seconds:45},'deshacer quita su descanso');
+  const restored=E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS,APP_VERSION))));
+  assert.deepEqual(E.restAverage(restored,restEx),{count:1,seconds:45},'sobrevive respaldo');
+  assert.match(E.exportCSV(restored),/descanso_segundos/);
+  console.log('OK: promedio de descanso por ejercicio, anticipado, vencido, sin duplicados y respaldo');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));

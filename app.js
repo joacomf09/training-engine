@@ -167,10 +167,21 @@ function restoreTimer() {
   if (Date.now() >= TM.end) TM.done = true;
 }
 function startRest(sec, ctx) {
-  Object.assign(TM, { total: sec, end: Date.now() + sec * 1000, done: false, mode: 'panel', ...ctx });
+  const startedAt = Date.now();
+  Object.assign(TM, { total: sec, end: startedAt + sec * 1000, startedAt, fromSetId: null, done: false, mode: 'panel', ...ctx });
   persistTimer();
 }
-function stopTimer() { TM.end = 0; TM.done = false; persistTimer(); }
+function stopTimer() { TM.end = 0; TM.done = false; TM.fromSetId = null; persistTimer(); }
+// Atribuir el descanso a la serie de trabajo que inició este reloj. Las aproximaciones
+// y los relojes abandonados no generan mediciones; nunca se estima a partir de la próxima serie.
+function recordRest(endAt) {
+  const { fromSetId: id, startedAt, sessionId } = TM;
+  if (!id || !Number.isFinite(startedAt) || !Number.isFinite(endAt) || !ST.sets.some(s => s.id === id && s.sessionId === sessionId && !s.warmup)) return Promise.resolve();
+  const seconds = Math.max(0, Math.round((endAt - startedAt) / 1000));
+  return emit('SET_REST', { id, seconds }, { silent: true }).then(() => {
+    document.querySelectorAll('[data-rest-average]').forEach(el => { el.textContent = restAverageText(el.dataset.restAverage); });
+  }).catch(() => toast('No se pudo guardar el tiempo de descanso'));
+}
 const timerOn = () => TM.end > 0;
 const left = () => Math.round((TM.end - Date.now()) / 1000);
 function ringSVG(frac) {
@@ -195,8 +206,8 @@ function tick() {
   if (!timerOn()) { document.body.classList.remove('countdown'); $('#float').className = ''; $('#full').className = ''; document.body.classList.remove('floating'); return; }
   const l = left();
   document.body.classList.toggle("countdown", l>0 && l<=5);
-  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado. ¡Empieza ya!'); persistTimer(); render(); showRestBurst(); return; }
   if (l < -180) { stopTimer(); render(); return; }
+  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado. ¡Empieza ya!'); persistTimer(); recordRest(TM.end); render(); showRestBurst(); return; }
   const c = 2 * Math.PI * 54, frac = timerFrac();
   document.querySelectorAll('.ring .arc').forEach(a => a.setAttribute('stroke-dashoffset', (c * (1 - frac)).toFixed(1)));
   document.querySelectorAll('.ring .t').forEach(t => { t.textContent = timerText(); });
@@ -502,6 +513,10 @@ function saveDraft() {
   LS.set('draftSlots',{...LS.get('draftSlots'),[d.sessionId+'/'+d.slot]:d.exId});
   LS.set('draft',d);
 }
+function restAverageText(exId) {
+  const r = E.restAverage(ST, exId);
+  return r.count ? 'Descanso promedio · ' + msShort(r.seconds) + ' (' + plural(r.count, 'descanso', 'descansos') + ')' : 'Descanso promedio · sin mediciones';
+}
 function restFor(exId, it) { const x = E.exInfo(ST, exId); return x.rest || it?.rest || (x.kind === 'comp' ? ST.settings.restComp : ST.settings.restIso); }
 function logCtx() {
   const d = UI.draft; const { open, items, it } = findItem(d.slot);
@@ -552,6 +567,7 @@ function vLog() {
   const day = E.refDay(open.dayId);
   let h = `<div class="top"><button class="back" data-a="close" aria-label="Volver a la sesión">${ICON.back}${esc(day?.name || 'Sesión')}</button><span class="swclock sub" style="font-family:var(--disp);font-weight:700"></span></div>
     <div class="exhead"><h1>${esc(ex.name)}</h1><div class="row between wrap"><span class="sub">${complete ? 'Series completadas' : d.warmup ? 'Aproximación' : nSet > total && total ? `Serie extra ${nSet}` : `Serie ${nSet}${total ? ` de ${total}` : ''}`} · ${esc(prescription(it))}</span>${tags[d.slot] ? `<span class="pill line">Superserie ${tags[d.slot]}</span>` : ''}${sug.painHold ? '<span class="pill sore">Sin aumentos: molestias</span>' : ''}</div></div>`;
+  h += `<p class="tiny" data-rest-average="${esc(d.exId)}">${esc(restAverageText(d.exId))}</p>`;
   if (complete) return h + completedExercise(c);
   if (restPanelOn) return h + restPanel(c) + setsTable(c) + `<div style="height:20px"></div>`;
   h += machineRow(d.exId);
@@ -944,6 +960,8 @@ function progEjercicios() {
   const all = E.exerciseTimeline(ST, P.ex), tl = all.filter(x => x.date >= from);
   let h = `<label class="field"><select class="big" data-a="progExSel" aria-label="Ejercicio">${trained.map(x => `<option value="${x.id}" ${x.id === P.ex ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
   h += machineRow(P.ex, true);
+  const avg = E.restAverage(ST, P.ex, from, t);
+  h += `<div class="card tight"><div class="kicker">Descanso promedio · período</div><b class="num">${avg.count ? msShort(avg.seconds) : '—'}</b><p class="tiny">${avg.count ? plural(avg.count, 'descanso medido', 'descansos medidos') : 'Sin descansos medidos todavía'}</p></div>`;
   const ctxs = E.contexts(ST, P.ex).filter(x => !x.current);
   if (ctxs.length) h += `<p class="tiny">Se muestran solo las series en ${esc(UNIT_LONG[ex.unit])}${E.gymBound(ST, P.ex) ? ` en ${esc(E.activeGym(ST).name)}` : ''}. Hay ${plural(ctxs.reduce((a, x) => a + x.n, 0), 'serie', 'series')} en otro contexto que no se comparan.</p>`;
   if (!tl.length) return h + `<div class="card empty">Sin sesiones de ${esc(ex.name)} en este período.</div>`;
@@ -1320,7 +1338,7 @@ const A = {
       if (theirs < mine && theirs < (findItem(partner).it.sets || Infinity)) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
     }
     const { it } = findItem(d.slot);
-    startRest(wasWarm ? 60 : restFor(d.exId, it), { label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
+    startRest(wasWarm ? 60 : restFor(d.exId, it), { fromSetId: wasWarm ? null : id, label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
     render();
   },
   undoSet: async el => {
@@ -1338,7 +1356,7 @@ const A = {
     TM.total=total;
     // ±15 s afecta solo al descanso en curso: no cambia el valor por defecto del ejercicio.
     if (TM.end > Date.now()) TM.done = false; persistTimer(); tick(); },
-  tSkip: () => { readDraftInputs(); const wasFull = TM.mode === 'full'; stopTimer(); $('#full').className = ''; if (UI.draft && UI.screen !== 'log' && !wasFull) { /* desde la barra flotante */ } render(); },
+  tSkip: () => { readDraftInputs(); const measured = timerOn() ? recordRest(Date.now()) : Promise.resolve(); stopTimer(); $('#full').className = ''; render(); return measured; },
   tFull: () => { readDraftInputs(); TM.mode = 'full'; persistTimer(); $('#full').className = ''; tick(); },
   tMin: () => { TM.mode = 'panel'; persistTimer(); $('#full').className = ''; render(); },
   tFloat: () => { readDraftInputs(); TM.mode = 'float'; persistTimer(); $('#full').className = ''; render(); },

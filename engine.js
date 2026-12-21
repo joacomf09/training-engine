@@ -410,7 +410,7 @@ export function replay(events) {
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
-  const deleted = new Set(), seenSet = new Set(), edits = [];
+  const deleted = new Set(), seenSet = new Set(), edits = [], rests = new Map();
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   for (const ev of sorted) {
     const p = ev.payload || {};
@@ -441,6 +441,8 @@ export function replay(events) {
         break;
       }
       case 'SET_EDIT': edits.push({ ...p, ts: ev.ts }); break;
+      // Una medición por serie; terminar el descanso después del cero actualiza la misma medición.
+      case 'SET_REST': if (Number.isInteger(p.seconds) && p.seconds >= 0) rests.set(p.id, p.seconds); break;
       case 'SWIM': st.swims.push({ ...p, ts: ev.ts }); break;
       case 'BODY': st.bodies.push({ ...p, ts: ev.ts }); break;
       case 'WEIGHT': st.weights.push({ ...p, ts: ev.ts }); break;
@@ -452,6 +454,7 @@ export function replay(events) {
   const EDITABLE = ['load', 'reps', 'rir', 'warmup', 'drops', 'pain', 'exId', 'machine'];
   for (const e of edits) { const s = st.sets.find(x => x.id === e.id); if (!s) continue; for (const k of EDITABLE) if (k in e) s[k] = e[k]; s.edited = e.ts; }
   st.sets = st.sets.filter(s => !deleted.has(s.id) && !deleted.has(s.sessionId));
+  for (const s of st.sets) if (!s.warmup && rests.has(s.id)) s.restSeconds = rests.get(s.id);
   // Con un solo gimnasio configurado, una serie sin gimnasio es inequívoca.
   if ((st.settings.gyms || []).length <= 1) for (const s of st.sets) if (!s.gymId) s.gymId = (st.settings.gyms?.[0] || DEFAULT_GYM).id;
   for (const id of Object.keys(st.sessions)) if (deleted.has(id)) delete st.sessions[id];
@@ -491,6 +494,11 @@ export function sessionElapsed(session, now = new Date()) {
   return { ms: Math.max(0, ms), paused };
 }
 
+// Promedio histórico de descansos medidos por reloj; no inventa datos para series antiguas.
+export function restAverage(state, exId, from = '0000-01-01', to = '9999-12-31') {
+  const values = state.sets.filter(s => s.exId === exId && !s.warmup && s.date >= from && s.date <= to && Number.isInteger(s.restSeconds) && s.restSeconds >= 0).map(s => s.restSeconds);
+  return { count: values.length, seconds: values.length ? Math.round(values.reduce((a,b) => a+b,0)/values.length) : null };
+}
 export function sessionSets(state, sessionId) { return state.sets.filter(s => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq); }
 
 // ---------- series duras y conteo semanal ----------
@@ -841,10 +849,10 @@ export function verifyBackup(events) {
 export function exportCSV(state) {
   const q = v => { const t = String(v ?? ''); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const gyms = Object.fromEntries(state.settings.gyms.map(g => [g.id, g.name]));
-  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina'].join(',')];
+  const rows = [['fecha', 'sesion', 'dia', 'ejercicio', 'carga', 'unidad', 'gimnasio', 'reps', 'rir', 'calentamiento', 'drops', 'molestia', 'corregida', 'maquina', 'descanso_segundos'].join(',')];
   for (const s of [...state.sets].sort((a, b) => cmp(a.date, b.date) || a.seq - b.seq)) {
     const se = state.sessions[s.sessionId];
-    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || ''].map(q).join(','));
+    rows.push([s.date, s.sessionId, refDay(se?.dayId)?.name || '', exInfo(state, s.exId).name, s.load ?? '', s.unit, gyms[s.gymId] || '', s.reps, s.rir ?? '', s.warmup ? 1 : 0, (s.drops || []).map(d => `${d.load}x${d.reps}`).join('|'), s.pain || '', s.edited ? 1 : 0, s.machine || '', s.restSeconds ?? ''].map(q).join(','));
   }
   return rows.join('\n') + '\n';
 }
