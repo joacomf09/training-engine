@@ -375,6 +375,11 @@ export function planDay(state, dayId, date) {
     if (mi.deload) sets = Math.max(1, Math.ceil(a.sets / 2));
     push(a, sets, { anchor: true });
   }
+  // Gemelos están previstos en todos los días de pierna, incluso si el objetivo semanal ya se alcanzó.
+  const calves=day.pool.find(it=>it.ex==='gemelos');
+  if (calves && !items.some(it=>it.ex==='gemelos')) {
+    push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets);
+  }
   const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
   const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
   const pool = [...day.pool].sort((a, b) => {
@@ -428,7 +433,7 @@ export function replay(events) {
         se.layout = { order: clean(p.order), omitted: clean(p.omitted), extras: Array.isArray(p.extras) ? p.extras.filter(x=>x && typeof x.slot==='string' && x.slot.startsWith('x') && typeof x.ex==='string').map(x=>({slot:x.slot,ex:x.ex})) : [] };
         break;
       }
-      case 'SUPERSET': { const se = st.sessions[p.sessionId]; if (se) { se.supersets = se.supersets.filter(x => x.a !== p.a && x.b !== p.b && x.a !== p.b && x.b !== p.a); if (!p.off) se.supersets.push({ a: p.a, b: p.b }); } break; }
+      case 'SUPERSET': { const se = st.sessions[p.sessionId]; if (se) { se.supersetTouched = [...new Set([...(se.supersetTouched || []), p.a, p.b])]; se.supersets = se.supersets.filter(x => x.a !== p.a && x.b !== p.b && x.a !== p.b && x.b !== p.a); if (!p.off) se.supersets.push({ a: p.a, b: p.b }); } break; }
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
       case 'PHOTO': st.photos.push({ ...p, ts: ev.ts }); break;

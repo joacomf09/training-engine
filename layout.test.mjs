@@ -85,5 +85,50 @@ await new Function(...Object.keys(data), source + `return (async () => {
   await omitExercise('x123',true);assert.ok(ids().includes('x123'));
   assert.equal(E.verifyBackup(EVENTS).ok,true);
   assert.deepEqual(ST.sets,saved,'ningún cambio de las series guardadas');
+
+  // Superserie de gemelos: controles independientes, enlace solo en prensa y registro atómico.
+  for(const day of E.REFERENCE.days) {
+    const p=E.planDay(ST,day.id,date);
+    assert.equal(p.items.filter(i=>i.ex==='gemelos').length, day.focus.gemelos?1:0);
+  }
+  stopTimer(); await emit('SESSION_END',{id:current().id},{silent:true});
+  await emit('SESSION_START',{id:'calf-demo',dayId:'d1',date,plan:[{ex:'prensa',sets:3,lo:10,hi:12,rir:2}],gymId:'g1'},{silent:true});
+  assert.equal(items().filter(i=>i.ex==='gemelos').length,1,'sesión previa sin gemelos');
+  const calfSlot=items().find(i=>i.ex==='gemelos').slot;
+  assert.equal(partnerOf(current(),'i0'),calfSlot);
+  goLog('i0');Object.assign(UI.draft,{load:80,reps:10,rir:2,warmup:false});
+  assert.match(vLog(),/Guardar superserie/);
+  assert.equal(calfDraft(logCtx()).load,80);
+  stepDraft('load',1);
+  assert.equal(UI.draft.calf.load,UI.draft.load);
+  const primaryLoad=UI.draft.load;
+  A.calfLink({checked:false});
+  UI.draft.calf.load=55;UI.draft.calf.reps=17;
+  const pairCalfId=UI.draft.calf.setId,pairMainId=UI.draft.setId;
+  await A.saveSet({dataset:{v:'calf'}});
+  const legs=E.sessionSets(ST,'calf-demo');
+  assert.equal(legs.length,2);
+  assert.deepEqual(legs.map(x=>[x.exId,x.load,x.reps]),[['prensa',primaryLoad,10],['gemelos',55,17]]);
+  assert.equal(items().filter(i=>i.ex==='gemelos').length,1);
+  assert.equal(legs[1].slot,calfSlot);
+  assert.equal(legs[1].rir,null);
+  assert.ok(vSession(current()).includes("1/3"));
+  await A.undoSet({dataset:{v:pairMainId+','+pairCalfId}});
+  assert.equal(E.sessionSets(ST,'calf-demo').length,0);
+  await A.unsuper({dataset:{v:calfSlot}});
+  assert.equal(partnerOf(current(),'i0'),null,'desvinculación persistente');
+  stopTimer(); await emit('SESSION_END',{id:current().id},{silent:true});
+  await emit('SESSION_START',{id:'calf-other',dayId:'d4',date,plan:[{ex:'peso_muerto',sets:3,lo:6,hi:8,rir:2}],gymId:'g1'},{silent:true});
+  const calf2=items().find(i=>i.ex==='gemelos').slot;
+  assert.equal(partnerOf(current(),'i0'),null,'sin prensa, gemelos independientes por defecto');
+  goLog('i0');
+  await A.super({dataset:{v:calf2}});
+  Object.assign(UI.draft,{load:100,reps:6,rir:2,warmup:false});
+  const a=calfDraft(logCtx());assert.equal(a.linkable,false);assert.equal(a.linked,false);
+  UI.draft.calf.load=30;UI.draft.calf.reps=16;
+  stepDraft('load',1);assert.equal(UI.draft.calf.load,30);
+  await A.saveSet({dataset:{v:'calf'}});
+  assert.equal(E.sessionSets(ST,'calf-other').find(s=>s.exId==='gemelos').load,30);
+  console.log('OK: gemelos en todos los días de pierna, sesión previa, enlace, superserie independiente y deshacer');
   console.log('OK: orden, omisión, deshacer, respaldo, superseries, extras y conservación de series');
 })()`)(...Object.values(data));
