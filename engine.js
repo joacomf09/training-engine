@@ -156,6 +156,8 @@ export const REFERENCE = {
   ],
 };
 export const refDay = id => REFERENCE.days.find(d => d.id === id) || null;
+// Nombre visible de una sesión: día de Cayo, rutina guardada o libre.
+export function sessionName(se) { return refDay(se?.dayId)?.name || se?.name || 'Libre'; }
 
 // Próximo día de la rotación: el que sigue al último que hiciste.
 export function nextRefDay(state) {
@@ -406,7 +408,7 @@ export function weekStart(s) { const d = parseYmd(s); const wd = (d.getDay() + 6
 // ---------- replay ----------
 export function replay(events) {
   const st = {
-    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, routines: {}, activeRoutine: null,
+    settings: { ...DEFAULT_SETTINGS }, prefs: {}, exPrefs: {}, customEx: {}, templates: {}, weekPlans: {}, routines: {}, activeRoutine: null,
     sessions: {}, sets: [], swims: [], bodies: [], weights: [], measures: [], photos: [], feedback: [],
     lastBackup: null, eventCount: events.length,
   };
@@ -419,10 +421,13 @@ export function replay(events) {
       case 'SETTINGS': Object.assign(st.settings, p); break;
       case 'PREF': Object.assign(st.prefs, p); break;
       case 'EX_PREF': st.exPrefs[p.exId] = { ...(st.exPrefs[p.exId] || {}), ...p }; delete st.exPrefs[p.exId].exId; break;
-      case 'EXERCISE': st.customEx[p.id] = p; break;
+      case 'EXERCISE': st.customEx[p.id] = { ...(st.customEx[p.id] || {}), ...p }; break;
+      // P-18: rutinas guardadas y planes semanales. Un evento con el mismo id reemplaza la versión anterior.
+      case 'TEMPLATE': st.templates[p.id] = { ...(st.templates[p.id] || {}), ...p }; break;
+      case 'WEEK_PLAN': if (p.active) for (const w of Object.values(st.weekPlans)) w.active = false; st.weekPlans[p.id] = { ...(st.weekPlans[p.id] || {}), ...p }; break;
       case 'ROUTINE_VERSION': st.routines[p.id] = p; st.activeRoutine = p.id; break;
       case 'ROUTINE_ACTIVE': if (st.routines[p.id]) st.activeRoutine = p.id; break;
-      case 'SESSION_START': if (st.sessions[p.id]) break; st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, supersets: [], start: ev.ts, end: null, note: '' }; break;
+      case 'SESSION_START': if (st.sessions[p.id]) break; st.sessions[p.id] = { id: p.id, date: p.date, dayId: p.dayId || null, routineId: p.routineId || null, plan: p.plan || null, gymId: p.gymId || null, mesoWeek: p.mesoWeek || null, deload: !!p.deload, name: p.name || null, templateId: p.templateId || null, split: p.split || null, supersets: [], start: ev.ts, end: null, note: '' }; break;
       case 'SUPERSET': { const se = st.sessions[p.sessionId]; if (se) { se.supersets = se.supersets.filter(x => x.a !== p.a && x.b !== p.b && x.a !== p.b && x.b !== p.a); if (!p.off) se.supersets.push({ a: p.a, b: p.b }); } break; }
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
@@ -797,6 +802,7 @@ export function goalProgress(state, exId) {
 // ---------- integridad, CSV y verificación de respaldo (0.5.0) ----------
 export function stateCounts(state) {
   return { sesiones: Object.keys(state.sessions).length, series: state.sets.length, nados: state.swims.length, inbody: state.bodies.length, pesos: state.weights.length, medidas: state.measures.length, fotos: state.photos.length, sensaciones: state.feedback.length,
+    rutinas: Object.values(state.templates || {}).filter(t => !t.archived).length, planes: Object.keys(state.weekPlans || {}).length, ejercicios: Object.keys(state.customEx || {}).length,
     preferencias: Object.keys(state.prefs || {}).filter(k => !k.startsWith('_')).length, ajustesEjercicio: Object.keys(state.exPrefs || {}).length, gimnasios: (state.settings.gyms || []).length };
 }
 // 0.6.1: las preferencias de 0.6.0 vivían solo en localStorage (te.forza), fuera del respaldo.
