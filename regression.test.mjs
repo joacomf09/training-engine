@@ -45,6 +45,7 @@ const data = { ...M, ...charts, muscleMap, createCloud: () => ({ configured: fal
   window: { addEventListener() {}, scrollTo() {} }, navigator: {}, history: { replaceState() {} }, location: { hash: '', pathname: '/' } };
 
 await new Function(...Object.keys(data), source + `return (async () => {
+  const realTick = tick;
   db = db0; render = renderSheet = tick = () => {}; toast = () => {};
   const L = k => JSON.parse(localStorage.getItem('te.' + k) || 'null');
   const open = () => indexedDBRows();
@@ -125,5 +126,120 @@ await new Function(...Object.keys(data), source + `return (async () => {
   UI.sdraft = { events: bad, verify: E.verifyBackup(bad) }; await A.doImport();
   assert.equal(indexedDBRows().length, before, '2: importación fallida no cambia el registro');
   assert.equal(localStorage.getItem('te.forza'), mirror, '2: ni el espejo');
+  // RIR opcional: omitirlo guarda la serie y restaura el valor nulo, sin inventar un 0.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  await emit('SESSION_START', { id: 'sin-rir', dayId, date, plan, gymId: 'g1' }, { silent: true });
+  goLog('i0'); Object.assign(UI.draft, { load: 60, reps: 8, rir: null, warmup: false }); saveDraft();
+  let n=ST.sets.length;
+  await A.saveSet();
+  assert.equal(ST.sets.length, n+1, 'RIR no impide guardar');
+  assert.equal(ST.sets.at(-1).rir, null);
+  assert.equal(UI.draft.rir, null);
+  assert.ok(timerOn(), 'inicia descanso normalmente');
+  let saved=E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS,APP_VERSION))));
+  assert.equal(saved.sets.at(-1).rir, null, 'el respaldo conserva RIR desconocido');
+  A.rir({dataset:{v:'0'}}); assert.equal(UI.draft.rir, 0);
+  A.rir({dataset:{v:'0'}}); assert.equal(UI.draft.rir, null, 'repetir toque quita la selección');
+  A.rir({dataset:{v:'0'}}); await A.saveSet();
+  assert.equal(ST.sets.at(-1).rir, 0, 'fallo real se guarda como 0');
+  UI.sdraft = {...ST.sets.at(-1)};
+  A.editRir({dataset:{v:'0'}}); await A.saveEdit();
+  assert.equal(ST.sets.at(-1).rir, null, 'edición permite dejar RIR vacío');
+
+  // Plan completado: solo cuenta trabajo; el usuario elige avanzar o sumar una serie.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const shortPlan = plan.slice(0,3).map(x => ({...x, sets: 1, warm: false}));
+  assert.equal(shortPlan.length, 3);
+  await emit('SESSION_START', { id: 'flujo', dayId, date, plan: shortPlan, gymId: 'g1' }, { silent: true });
+  goLog('i0');
+  Object.assign(UI.draft, {load: 60,reps: 8,rir: null,warmup: true}); await A.saveSet();
+  assert.ok(!awaitingNext(logCtx()), 'aproximación no completa el objetivo');
+  A.tSkip();
+  Object.assign(UI.draft, {load: 60,reps: 8,rir: null,warmup: false}); await A.saveSet();
+  assert.ok(awaitingNext(logCtx()));
+  assert.ok(!timerOn(), 'sin descanso obligatorio al completar');
+  let view = vLog();
+  assert.match(view, /Siguiente ejercicio/);
+  assert.match(view, /Hacer una serie más/);
+  assert.doesNotMatch(view, /data-a="saveSet"|class="cur"/);
+  let count = ST.sets.length;
+  await A.saveSet(); assert.equal(ST.sets.length,count,'sin envío accidental de serie extra');
+  A.extraSet(); assert.ok(!awaitingNext(logCtx()));
+  assert.match(vLog(), /Guardar serie 2/);
+  goLog('i0'); assert.equal(UI.draft.extraSet,true,'la elección de extra sobrevive recuperar el borrador');
+  await A.saveSet(); assert.ok(awaitingNext(logCtx())); assert.equal(ST.sets.length,count+1);
+  assert.match(vLog(), /Siguiente ejercicio/);
+  await A.undoSet({dataset:{v:ST.sets.at(-1).id}});
+  assert.equal(UI.draft.extraSet,true,'deshacer extra recupera modo de edición');
+  await A.saveSet(); assert.ok(awaitingNext(logCtx()));
+  A.nextExercise(); assert.equal(UI.draft.slot,'i1'); assert.equal(UI.screen,'log');
+  assert.equal(logCtx().work.length,0);
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  A.nextExercise(); assert.equal(UI.draft.slot,'i2');
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  assert.match(vLog(), /Terminar sesión/);
+  let endOpened=false; A.endSheet=()=>{endOpened=true};
+  A.nextExercise(); assert.ok(endOpened); assert.equal(UI.screen,'session');
+  assert.ok(E.openSession(ST),'se abre resumen, no cierra sin confirmación');
+  // Superseries y ejercicios pendientes anteriores: avanzar sin forzar otra serie.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  await emit('SESSION_START', { id: 'superserie', dayId, date, plan: shortPlan, gymId: 'g1' }, { silent: true });
+  await emit('SUPERSET',{sessionId:'superserie',a:'i1',b:'i2'},{silent:true});
+  goLog('i1'); Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  A.nextExercise(); assert.equal(UI.draft.slot,'i2','prioriza compañero pendiente');
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  A.nextExercise(); assert.equal(UI.draft.slot,'i0','vuelve a pendientes anteriores');
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  assert.equal(nextPendingItem(E.openSession(ST),'i0'),undefined,'no propone ejercicios completos');
+  console.log('OK: flujo de ejercicio completado, serie extra, último ejercicio y superserie');
+
+  // Aviso de descanso: un único disparo al vencer, nunca al saltar manualmente.
+  const burst = {hidden:true, offsetWidth:1};
+  const query = document.querySelector;
+  document.querySelector = s => s === '#rest-burst' ? burst : query(s);
+  document.body.classList.remove = () => {};
+  UI.screen='log'; UI.slot='i0';
+  startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
+  TM.end=Date.now()-2;
+  realTick(); assert.equal(TM.done,true); assert.equal(burst.hidden,false,'animación al cero');
+  const burstTimer = showRestBurst.t;
+  realTick(); assert.equal(showRestBurst.t,burstTimer,'no se repite por tick');
+  await new Promise(resolve=>setTimeout(resolve,1550));
+  assert.equal(burst.hidden,true,'desaparece a los 1,5 s');
+  realTick(); assert.equal(burst.hidden,true,'no reaparece al permanecer en cero');
+  startRest(60,{slot:'i0',sessionId:E.openSession(ST).id});
+  A.tSkip(); realTick(); assert.equal(burst.hidden,true,'saltar no dispara aviso');
+  console.log('OK: aviso visual al vencer descanso, una vez y sin disparar al saltarlo');
+
+  // Descansos medidos: adelantado, vencimiento, ajuste posterior, aislamiento por ejercicio y restauración.
+  await replaceAll([]);
+  await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
+  const restPlan = plan.slice(0, 2).map(x => ({...x, sets: 4, warm: false}));
+  await emit('SESSION_START', { id: 'descansos', dayId, date, plan: restPlan, gymId: 'g1' }, { silent: true });
+  goLog('i0'); const restEx = UI.draft.exId;
+  Object.assign(UI.draft,{load:60,reps:8,warmup:false}); await A.saveSet();
+  TM.startedAt = Date.now()-45000; await A.tSkip();
+  assert.equal(ST.sets.at(-1).restSeconds,45);
+  assert.deepEqual(E.restAverage(ST,restEx),{count:1,seconds:45});
+  await A.saveSet();
+  TM.end=Date.now()-1; TM.startedAt=TM.end-90000; realTick(); await writeQueue;
+  assert.deepEqual(E.restAverage(ST,restEx),{count:2,seconds:68});
+  TM.startedAt=Date.now()-105000; await A.tSkip();
+  assert.deepEqual(E.restAverage(ST,restEx),{count:2,seconds:75},'actualiza, no duplica el mismo descanso');
+  const beforeRest=E.restAverage(ST,restEx);
+  goLog('i1'); const otherEx=UI.draft.exId;
+  Object.assign(UI.draft,{load:60,reps:8,warmup:true}); await A.saveSet();
+  TM.startedAt=Date.now()-20000; await A.tSkip();
+  assert.equal(E.restAverage(ST,otherEx).seconds,null,'aproximación no cuenta');
+  assert.deepEqual(E.restAverage(ST,restEx),beforeRest);
+  await A.undoSet({dataset:{v:ST.sets.find(s=>s.exId===restEx&&s.restSeconds===105).id}});
+  assert.deepEqual(E.restAverage(ST,restEx),{count:1,seconds:45},'deshacer quita su descanso');
+  const restored=E.replay(E.parseBackup(JSON.stringify(E.makeBackup(EVENTS,APP_VERSION))));
+  assert.deepEqual(E.restAverage(restored,restEx),{count:1,seconds:45},'sobrevive respaldo');
+  assert.match(E.exportCSV(restored),/descanso_segundos/);
+  console.log('OK: promedio de descanso por ejercicio, anticipado, vencido, sin duplicados y respaldo');
   console.log('OK: escrituras simultáneas y entre pestañas, importación sin mezcla, borrador tras corregir o borrar, deshacer completo');
 })()`)(...Object.values(data));
