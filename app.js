@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.9.2';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -126,6 +126,11 @@ const countEvents = async name => { const d = await openDB(name); try { return a
 const hasTraining = evs => evs.some(e => !['INIT', 'PREF', 'BACKUP'].includes(e.type));
 // Después de entrar: pasar a la base de esa cuenta. Si la cuenta está vacía en este teléfono y
 // hay datos sin cuenta, se ofrece copiarlos (nunca se mueven ni se borran solos).
+function pendingArchive(id) {
+  if (!id) return null;
+  const info = readJSON(lsPrefix(id) + 'migrate', null);
+  return info && /^training-engine(?:[.]g[0-9]+)?$/.test(info.from) && readClaims()[info.from] === id ? info : null;
+}
 async function enterAccount(userId) {
   const id = validProfile(userId); if (!id) throw new Error('Cuenta inválida');
   if (id === PROFILE) return false;
@@ -133,14 +138,14 @@ async function enterAccount(userId) {
   const [mine, guest] = await Promise.all([countEvents(profileDbName(id)), countEvents(src)]);
   writeProfile(id);
   // Solo se ofrecen datos sin cuenta que no pertenezcan ya a otra cuenta.
-  if (!hasTraining(mine) && hasTraining(guest) && !readClaims()[src]) try { localStorage.setItem(lsPrefix(id) + 'migrate', JSON.stringify({ from: src, events: guest.length })); } catch {}
+  if (!pendingArchive(id) && !hasTraining(mine) && hasTraining(guest) && !readClaims()[src]) try { localStorage.setItem(lsPrefix(id) + 'migrate', JSON.stringify({ from: src, events: guest.length })); } catch {}
   hideAndReload(); return true;
 }
 function hideNow() { const a = $('#app'); if (a) a.innerHTML = ''; ST = E.replay([]); EVENTS = []; }
 function hideAndReload() { hideNow(); location.reload(); }
 async function boot() {
   // Vuelta del inicio con Google (PKCE). Sale de la dirección siempre, sea válida o no.
-  if (CLOUD.configured && (new URLSearchParams(location.search).has('code') || location.hash.includes('access_token='))) {
+  if (CLOUD.configured && (new URLSearchParams(location.search).has('code') || new URLSearchParams(location.search).has('error') || location.hash.includes('access_token=') || location.hash.includes('error='))) {
     const href = location.href; history.replaceState(null, '', location.pathname);
     try { const s = await CLOUD.handleRedirect(href); if (s && await enterAccount(s.user_id)) return; } catch (e) { setTimeout(() => toast(e.message || 'No se pudo iniciar sesión'), 300); }
   }
@@ -1039,16 +1044,32 @@ const CLOUD = createCloud();
 function cloudCard() {
   if (!CLOUD.configured) return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Todavía no está activada. FORZA funciona igual sin cuenta y sin internet; tus datos siguen en este teléfono.</p></div>`;
   const s = CLOUD.session?.(), c = UI.cloud || {};
-  if (!s || s.user_id !== PROFILE) return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Opcional. Guardá copias privadas para recuperar tus datos en otro teléfono. Entrenar no requiere cuenta.</p>
-    <label class="field">Email<input data-c="email" type="email" inputmode="email" autocomplete="email" value="${esc(c.email || '')}"></label>
-    ${c.sent ? `<label class="field">Código de 6 dígitos<input data-c="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><button class="btn primary block" data-a="cloudVerify">Entrar</button>` : `<button class="btn block" data-a="cloudSend">Enviarme un código</button>`}
-    <button class="btn block ghost" style="margin-top:8px" data-a="cloudGoogle">Entrar con Google</button></div>`;
+  if (!s || s.user_id !== PROFILE) {
+    const social = [['google','Google'],['apple','Apple']].filter(([key])=>CLOUD.providers?.[key]);
+    return `<section class="card"><h3>${c.sent?'Revisá tu correo':'Tu cuenta de FORZA'}</h3>
+    ${c.sent ? `<p class="sub">Ingresá el código que enviamos a <b style="overflow-wrap:anywhere">${esc(c.email)}</b>.</p>
+    <label class="field">Código de acceso<input data-c="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+    <button class="btn primary block" data-a="cloudVerify">Entrar</button>
+    <div class="row wrap"><button class="btn small ghost" data-a="cloudSend">Reenviar código</button><button class="btn small ghost" data-a="changeEmail">Cambiar correo</button></div>` :
+    `<p class="sub">Iniciá sesión o creá tu cuenta para guardar y recuperar copias privadas de tus entrenamientos.</p>
+    ${social.map(([key,label])=>`<button class="btn block" style="margin-bottom:8px" data-a="cloudSocial" data-v="${key}">Continuar con ${label}</button>`).join('')}
+    <label class="field">Correo electrónico<input data-c="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" value="${esc(c.email || '')}"></label>
+    <button class="btn block primary" data-a="cloudSend">Enviarme un código</button>
+    <p class="tiny">Podés seguir entrenando sin cuenta. Las copias se suben cuando vos lo decidís.</p>`}
+    </section>`;
+  }
   const list = c.list ? (c.list.length ? c.list.map(b => `<div class="row between" style="min-height:48px;border-bottom:1px solid var(--line)"><div><div>${new Date(b.created_at).toLocaleString('es-ES')}</div><div class="tiny">${b.sets_count} series · ${b.events_count} eventos${b.photos ? ' · con fotos' : ''}${b.device ? ' · ' + esc(b.device) : ''}</div></div><button class="btn small" data-a="cloudRestore" data-v="${esc(b.id)}">Restaurar…</button></div>`).join('') : '<p class="sub">Todavía no hay copias.</p>') : '';
   return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Cuenta: ${esc(s.email || 'cuenta conectada')}. Lo que ves en la app es de esta cuenta; al cerrar sesión vuelven tus datos sin cuenta.</p>
+    ${pendingArchive(PROFILE) ? '<button class="btn block" data-a="resumeArchive">Recuperar copia pendiente</button>' : ''}
     <div class="row wrap"><button class="btn small primary" data-a="cloudUpload">Subir copia ahora</button><button class="btn small" data-a="cloudList">Ver copias</button><button class="btn small ghost" data-a="cloudOut">Cerrar sesión</button></div>
     <p class="tiny">Cada copia es una versión nueva; ninguna se sobrescribe. Incluye series, rutinas, planes semanales, ejercicios propios, fichas y preferencias. Sin fotos: quedan solo en el teléfono.</p>${list}</div>`;
 }
 function sheetMigrate() {
+  if (pendingArchive(PROFILE)) return `<h2>Copia pendiente</h2>
+    <p class="sub">El historial original sigue guardado en este teléfono. Podés recuperarlo desde Ajustes → Datos.</p>
+    ${hasTraining(EVENTS) ? '<p>Ya hay entrenamientos en esta cuenta. Guardá el historial anterior en un archivo para conservar ambas copias.</p>' : '<button class="btn primary block" data-a="migrateCopy">Reintentar copia</button>'}
+    <button class="btn block" data-a="exportArchive">Guardar original en archivo</button>
+    <button class="btn ghost block" data-a="migrateSkip">Más tarde</button>`;
   const n = UI.sdraft?.events || 0;
   return `<h2>¿Copiar tus datos a esta cuenta?</h2><p class="sub">En este teléfono hay ${n} registros de entrenamiento usados sin cuenta. Esta cuenta está vacía.</p>
   <p class="sub">Si los copiás, pasan a ser de esta cuenta: al cerrar sesión, FORZA sin cuenta empieza vacío y esos datos no se pueden copiar a otra cuenta. Nada se borra: el original queda guardado en el teléfono.</p>
@@ -1920,9 +1941,33 @@ const A = {
   pasteSheet: () => openSheet('paste', {}),
   savePaste: () => { const txt = $('#sheet [data-s=text]')?.value || ''; try { const evs = E.parseBackup(txt); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e instanceof SyntaxError ? 'El texto no es JSON válido' : e.message); } },
   importBackup: async el => { try { const evs = E.parseBackup(await readFile(el)); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e.message || 'Archivo inválido'); } finally { el.value = ''; } },
-  cloudSend: async () => { const email = ($('[data-c=email]')?.value || '').trim(); if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Revisá el email'); try { await CLOUD.sendCode(email); UI.cloud = { email, sent: true }; render(); toast('Te mandamos un código'); } catch (e) { cloudErr(e); } },
-  cloudVerify: async () => { const code = ($('[data-c=code]')?.value || '').trim(); try { const s = await CLOUD.verifyCode(UI.cloud.email, code); UI.cloud = {}; if (!(await enterAccount(s.user_id))) { render(); toast('Sesión iniciada'); } } catch (e) { cloudErr(e); } },
-  cloudGoogle: async () => { try { location.href = await CLOUD.googleUrl(location.origin + location.pathname); } catch (e) { cloudErr(e); } },
+  changeEmail: () => { if(!UI.authBusy){ UI.cloud={email:UI.cloud?.email||''};render(); } },
+  cloudSend: async el => {
+    if(UI.authBusy)return;
+    const email = (UI.cloud?.sent ? UI.cloud.email : $('[data-c=email]')?.value || '').trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Revisá el correo');
+    UI.authBusy=true; el.disabled=true;
+    try { await CLOUD.sendCode(email); UI.cloud={email,sent:true}; render(); toast('Te mandamos un código'); }
+    catch(e){toast(e.status===429?'Esperá un momento antes de pedir otro código':'No se pudo enviar el código. Revisá el correo y tu conexión.');}
+    finally {UI.authBusy=false;el.disabled=false;}
+  },
+  cloudVerify: async el => {
+    if(UI.authBusy||!UI.cloud?.sent)return;
+    const code=($('[data-c=code]')?.value||'').trim();
+    if(!/^\d{6,10}$/.test(code))return toast('Revisá el código del correo');
+    UI.authBusy=true;el.disabled=true;
+    try { const s=await CLOUD.verifyCode(UI.cloud.email,code); UI.cloud={}; if(!(await enterAccount(s.user_id))){render();toast('Sesión iniciada');} }
+    catch(e){toast(navigator.onLine===false?'Sin conexión':e.status===429?'Esperá antes de volver a intentar':'No se pudo entrar. Revisá el código o pedí uno nuevo.');}
+    finally {UI.authBusy=false;el.disabled=false;}
+  },
+  cloudSocial: async el => {
+    const provider=el.dataset.v;
+    if(UI.authBusy||!CLOUD.providers?.[provider])return;
+    UI.authBusy=true;el.disabled=true;
+    try {location.href=await CLOUD.providerUrl(provider,location.origin+location.pathname);}
+    catch(e){cloudErr(e);}
+    finally {UI.authBusy=false;el.disabled=false;}
+  },
   // Cerrar sesión oculta los datos de la cuenta enseguida y vuelve a "sin cuenta". No borra nada.
   // Los datos de la cuenta se ocultan antes de hablar con la nube: una red lenta no los deja a la vista.
   cloudOut: async el => { if (!armed(el, 'Tocá otra vez para cerrar sesión. Tus datos de esta cuenta quedan guardados en el teléfono')) return; writeProfile(null); hideNow(); await Promise.race([CLOUD.signOut(), new Promise(r => setTimeout(r, 2500))]); location.reload(); },
@@ -1943,9 +1988,22 @@ const A = {
       if (hasTraining(EVENTS)) throw new Error('Esta cuenta ya tiene entrenamientos; no se mezclan. Usá Respaldo para combinarlos a mano');
       await replaceAll(guest); LS.set('migrate', null); closeSheet(); render();
       toast(`Copiados ${guest.length} registros a tu cuenta. Sin cuenta empieza vacío; el original queda guardado en el teléfono`);
-    } catch (e) { toast(e.message || 'No se pudo copiar'); }
+    } catch (e) { if(pendingArchive(PROFILE)) { render(); renderSheet(); } toast(e.message || 'No se pudo copiar'); }
   },
-  migrateSkip: () => { LS.set('migrate', null); closeSheet(); toast('La cuenta empieza vacía. Los datos sin cuenta siguen en el teléfono'); },
+  resumeArchive: () => { const info=pendingArchive(PROFILE); if(info) openSheet('migrate',info); },
+  exportArchive: async () => {
+    const id=PROFILE, info=pendingArchive(id);
+    if(!info || readProfile()!==id || CLOUD.session()?.user_id!==id) return;
+    try {
+      const events=(await countEvents(info.from)).sort((a,b)=>a.seq-b.seq);
+      if(readProfile()!==id || CLOUD.session()?.user_id!==id || pendingArchive(id)?.from!==info.from)return;
+      if(!E.verifyBackup(events).ok) return toast('No se pudo verificar el archivo original');
+      await download(JSON.stringify(E.makeBackup(events,APP_VERSION)), 'forza-original-'+today()+'.json','application/json');
+    } catch(e) { if(e.name!=='AbortError')toast('No se pudo exportar la copia original'); }
+  },
+  migrateSkip: () => {
+    if(pendingArchive(PROFILE)){closeSheet();render();return toast('Copia pendiente en Ajustes → Datos');}
+    LS.set('migrate', null); closeSheet(); toast('La cuenta empieza vacía. Los datos sin cuenta siguen en el teléfono'); },
   cloudUpload: async el => {
     // Teléfono compartido: si los datos de este teléfono ya se subieron con otra cuenta, pedir confirmación.
     // Solo se sube a la cuenta dueña de estos datos (si la sesión cambió, la nube rechaza la operación).
