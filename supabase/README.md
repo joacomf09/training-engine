@@ -5,18 +5,18 @@ FORZA funciona sin cuenta y sin internet. La nube solo guarda **copias privadas 
 ## Qué hay
 - `schema.sql`: tabla `backups` con Row Level Security. Cada cuenta lee, crea y borra solo sus copias. Nadie edita una copia. Sin acceso anónimo.
 - `rls.test.mjs`: prueba el aislamiento con dos usuarios sintéticos sobre Postgres en memoria (PGlite). No corre en la CI porque necesita esa dependencia.
-- `../cloud.js`: cliente sin dependencias. Inicio por **código de 6 dígitos por email** y **Google**. Subir, listar, restaurar, cerrar sesión.
+- `../cloud.js`: cliente sin dependencias. Inicio por **código por correo**, **Google** y **Apple** (proveedores habilitables por separado). Subir, listar, restaurar, cerrar sesión.
 - `../cloud.test.mjs`: pruebas del cliente con un servidor simulado (sí corre en la CI).
 
-## Activar (lo hace Joaquín, sin tarjeta)
-1. Crear un proyecto gratuito en supabase.com con la cuenta `joacomf09`, **región UE** (Frankfurt o París). El plan gratuito no pide tarjeta. Ojo: se **pausa tras 1 semana sin uso**; las copias no se pierden, se reactiva desde el panel.
-2. SQL Editor → pegar `schema.sql` → Run.
-3. Authentication → Providers → **Email**: activado. Para recibir un código en lugar de un enlace, en Email Templates → "Magic Link" usar `{{ .Token }}` en el cuerpo.
-4. Authentication → URL Configuration → Site URL y Redirect URLs: `https://joacomf09.github.io/training-engine/`.
-5. **Google** (opcional): crear un "OAuth client" en Google Cloud (gratis) y pegar su Client ID y Secret en Authentication → Providers → Google. El secreto queda en Supabase, nunca en este repo.
-6. Pasarle a Claude solo dos valores **públicos**: la "Project URL" y la clave **anon / publishable**. Nunca la `service_role` ni contraseñas. Van en `CLOUD_CONFIG` de `cloud.js` en una PR.
+## Preparación del entorno de prueba
 
-Apple: requiere el Apple Developer Program (99 USD/año). Fuera de alcance mientras el presupuesto sea 0 €.
+1. Usar un proyecto dedicado a FORZA en la UE. Comprobar el plan gratuito y no autorizar gastos.
+2. Revisar y aplicar schema.sql. Verificar lectura, inserción y eliminación con dos cuentas de prueba separadas y denegación anónima antes de usar datos reales.
+3. En Authentication habilitar Email y usar {{ .Token }} en las plantillas tanto de alta como de acceso por código. El remitente predeterminado se limita al equipo del proyecto. Para usuarios externos configurar SMTP propio, sin añadir usuarios finales como administradores.
+4. Configurar el sitio https://joacomf09.github.io/training-engine/ y permitir el retorno a esa ruta con el parámetro fs de un solo uso. Comprobar el regreso del navegador y de la PWA instalada por separado.
+5. Google y Apple usan el callback HTTPS de Supabase /auth/v1/callback. Registrar los clientes en los paneles de cada proveedor y guardar sus secretos solo en Supabase. Marcar cada proveedor en SOCIAL_LOGIN únicamente cuando esté operativo.
+6. CLOUD_CONFIG solo admite la URL pública y la clave pública del proyecto. Nunca usar service_role, secretos de OAuth ni claves de servidor. Ensayar primero en un entorno aislado con datos ficticios.
+7. Probar migración seguida de corte, posposición, exportación y reintento. Repetir con dos cuentas sobre un mismo teléfono y con restauración en un segundo dispositivo. La activación de cuentas no habilita la subida automática.
 
 ## Límites conocidos
 - Las fotos no se suben (privacidad y tamaño). Siguen en el respaldo de archivo.
