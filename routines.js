@@ -38,7 +38,8 @@ function candidates(state, slot, opts, used) {
   const gym = activeGym(state); const off = new Set([...(gym.unavailable || []), ...(opts.busy || [])]);
   const equipOk = x => !opts.equip?.length || opts.equip.includes(x.equip);
   return allExercises(state)
-    .filter(x => !x.archived && primary(x, slot.m) && !off.has(x.id) && !used.has(x.id) && equipOk(x))
+    // add: ejercicios de Cayo sumados para agregar a mano; el generador sigue eligiendo de la base de siempre.
+    .filter(x => !x.archived && !x.add && primary(x, slot.m) && !off.has(x.id) && !used.has(x.id) && equipOk(x))
     .map(x => {
       let score = (CAYO[x.id]?.cayo || 0) + (ANCHOR.has(x.id) ? 5 : 0) + Math.min(6, exposures(state, x.id).length);
       if (slot.kind && x.kind === slot.kind) score += 8;
