@@ -88,7 +88,7 @@ await nav(p2,'ajustes'); await w(p2); await p2.click('[data-a=ajTab][data-v=pref
 await p2.click('input[data-a=switchPref][data-v=simple]'); await p2.click('[data-a=theme][data-v=light]'); await w(p2);
 const original = await state(p2);
 // Exportar
-await p2.click('[data-a=ajTab][data-v=datos]'); await w(p2); await p2.click('button[data-a=exportSheet]'); await w(p2);
+await p2.click('[data-a=ajTab][data-v=""]'); await w(p2); await p2.click('[data-a=ajTab][data-v=datos]'); await w(p2); await p2.click('button[data-a=exportSheet]'); await w(p2);
 const [dl] = await Promise.all([p2.waitForEvent('download'), p2.click('#sheet button[data-a=export][data-v=full]')]);
 await dl.saveAs(TMP + '/respaldo.json'); R.respaldoKB = Math.round(fs.statSync(TMP + '/respaldo.json').size / 1024);
 
