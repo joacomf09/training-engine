@@ -44,6 +44,6 @@ events.push(ev('SESSION_END',{id:'demo'}),ev('WEIGHT',{date,kg:80,id:'w'}));
 ST=E.replay(events);
 assert.ok(finishCard('demo').includes('725'));
 for(const v of [vHoy,vCuerpo,vSemana,progResumen,progEjercicios,progMusculos])assert.ok(v().length);
-assert.ok(vSemana().includes('Informe semanal'));
+assert.ok(vSemana().includes('Entrenamientos'));
 console.log('OK: plantillas, borradores por ejercicio, cierre, progreso y preferencias');
 `)(...Object.values(data));

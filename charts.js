@@ -75,7 +75,7 @@ export function areaChart({ points, h = 170, yFmt = f1, unit = '', label = 'Grá
   const x = i => L + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
   const y = v => T + ih - ((v - min) / (max - min)) * ih;
   const id = 'g' + (++GID);
-  let g = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.24"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient></defs>`;
+  let g = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.09"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:.09"/></linearGradient></defs>`;
   const K = h < 110 ? 1 : 3;
   for (let k = 0; k <= K; k++) {
     const v = min + ((max - min) * k) / K, yy = y(v);
@@ -112,5 +112,5 @@ export function sparkArea(values) {
   const pts = values.map((v, i) => v == null ? null : [(i / (values.length - 1)) * (w - 6) + 3, hh - 3 - ((v - min) / r) * (hh - 8)]).filter(Boolean);
   const id = 's' + (++GID);
   const d = pts.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join('');
-  return `<svg class="spark" viewBox="0 0 ${w} ${hh}" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.24"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient></defs><path d="${d}L${pts.at(-1)[0]},${hh}L${pts[0][0]},${hh}Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts.at(-1)[0]}" cy="${pts.at(-1)[1]}" r="2.6" fill="var(--accent)"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 ${w} ${hh}" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.09"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:.09"/></linearGradient></defs><path d="${d}L${pts.at(-1)[0]},${hh}L${pts[0][0]},${hh}Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts.at(-1)[0]}" cy="${pts.at(-1)[1]}" r="2.6" fill="var(--accent)"/></svg>`;
 }

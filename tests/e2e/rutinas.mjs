@@ -40,7 +40,7 @@ await p.fill('input[data-f=load]', '50'); await p.fill('input[data-f=reps]', '9'
 await p.fill('input[data-f=load]', '52.5');
 const t0 = await p.evaluate(() => JSON.parse(localStorage.getItem('te.timer')));
 await p.click('button[data-a=ficha]'); await w(p);
-R.fichaDuranteDescanso = /Ejecución/.test(await p.locator('#sheet').innerText());
+R.fichaDuranteDescanso = /Ejecución/i.test(await p.locator('#sheet').innerText());
 await p.click('#sheet button[data-a=closeSheet]'); await w(p);
 const t1 = await p.evaluate(() => JSON.parse(localStorage.getItem('te.timer')));
 R.descansoSigue = !!t1?.end && t1.end === t0.end;
@@ -57,16 +57,16 @@ R.cayoIntacta = (await text(p2)).match(/Hoy toca (\S+)/)?.[1] === R.cayoAntes;
 await p2.click('[data-a=prepOpen]:not([data-v])'); await w(p2); await p2.click('[data-a=prepMode][data-v=week]'); await w(p2);
 R.ejemploSemana = await p2.locator('.pill').allInnerTexts();
 await p2.click('[data-a=weekSave]'); await w(p2);
-const planCard = (await text(p2)).match(/Tu plan · [^·]+· (Hoy toca [A-Za-z]+|Hoy es descanso)/)?.[1];
+const planCard = (await text(p2)).match(/Tu plan semanal: (hoy [^.]+|hoy descanso)/)?.[1];
 R.planEnHoy = planCard;
 // Sesión aislada (recomendación de Cayo) no cambia el plan
 await p2.click('#cta button'); await w(p2, 500); R.sesionAisladaEsCayo = !(await st(p2)).open?.templateId; await finish(p2);
-R.planIgualTrasSesionAislada = (await text(p2)).match(/Tu plan · [^·]+· (Hoy toca [A-Za-z]+|Hoy es descanso)/)?.[1] === planCard;
+R.planIgualTrasSesionAislada = (await text(p2)).match(/Tu plan semanal: (hoy [^.]+|hoy descanso)/)?.[1] === planCard;
 // 6. Biblioteca: alias en inglés, ejercicio ambiguo y duplicados
 await p2.click('[data-a=libOpen]'); await w(p2);
-await p2.fill('[data-a=libQ]', 'lat pulldown'); await p2.dispatchEvent('[data-a=libQ]', 'input'); await w(p2);
-R.aliasIngles = (await p2.locator('.list [data-a=ficha]').allInnerTexts()).map(x => x.split('\n')[0]);
-await p2.fill('[data-a=libQ]', ''); await p2.dispatchEvent('[data-a=libQ]', 'input');
+await p2.fill('[data-a=exQ][data-p=lib]', 'lat pulldown'); await p2.dispatchEvent('[data-a=exQ][data-p=lib]', 'input'); await w(p2);
+R.aliasIngles = (await p2.locator('.exlist [data-a=ficha]').allInnerTexts()).map(x => x.split('\n')[0]);
+await p2.fill('[data-a=exQ][data-p=lib]', ''); await p2.dispatchEvent('[data-a=exQ][data-p=lib]', 'input');
 await p2.click('button[data-a=exNew] >> nth=0'); await w(p2);
 await p2.fill('#sheet [data-n=name]', 'Prensa 45'); await p2.click('#sheet [data-a=exSec][data-v=gluteos]'); await w(p2);
 R.sugiereDuplicado = /¿Ya existe\?.*Prensa/.test(await p2.locator('#sheet').innerText());
@@ -80,8 +80,8 @@ await p2.click('#sheet [data-a=exEdit]'); await w(p2); await p2.fill('#sheet [da
 R.renombraMismoId = Object.keys((await st(p2)).customEx).join() === ce[0].id && /grados/.test(Object.values((await st(p2)).customEx)[0].name);
 await p2.click('#sheet button[data-a=closeSheet]').catch(() => {});
 // Notas propias sobre una ficha del catálogo
-await p2.fill('[data-a=libQ]', 'prensa'); await p2.dispatchEvent('[data-a=libQ]', 'input'); await w(p2);
-await p2.click('.list [data-a=ficha] >> nth=0'); await w(p2); await p2.click('#sheet [data-a=exEdit]'); await w(p2);
+await p2.fill('[data-a=exQ][data-p=lib]', 'prensa'); await p2.dispatchEvent('[data-a=exQ][data-p=lib]', 'input'); await w(p2);
+await p2.click('.exlist [data-a=ficha] >> nth=0'); await w(p2); await p2.click('#sheet [data-a=exEdit]'); await w(p2);
 await p2.fill('#sheet [data-n=tips]', 'Asiento en posición 4'); await p2.click('#sheet [data-a=exSave]'); await w(p2);
 R.notasCatalogo = /Asiento en posición 4/.test(await p2.locator('#sheet').innerText());
 await p2.click('#sheet button[data-a=closeSheet]').catch(() => {});
@@ -103,7 +103,7 @@ R.fichaMuestraAtribucion = /autor · CC-BY-SA 4 · wger\.de/.test(await p2.locat
 await p2.click('#sheet [data-a=fichaReview]'); await w(p2);
 R.marcarRevisada = /Revisada por Joaquín/.test(await p2.locator('#sheet').innerText());
 await p2.click('#sheet button[data-a=closeSheet]').catch(() => {});
-R.coberturaVisible = /Fichas: \d+ de \d+ · revisadas 1/.test(await text(p2));
+R.coberturaVisible = /\d+ ejercicios/.test(await text(p2)) && !/pendientes de revisión/.test(await text(p2)); // 1.0: el conteo de revisión vive en cada ficha y en Ajustes
 // Prioridad: Upper de 35 min con tríceps prioritario conserva tríceps
 await back(p2); await p2.click('nav [data-v=hoy]'); await w(p2);
 await p2.click('[data-a=prepOpen]:not([data-v])'); await w(p2); await p2.click('[data-a=prepMode][data-v=today]'); await w(p2);
@@ -114,8 +114,8 @@ R.prioridadTricepsEnPantalla = /Tríceps/.test((await p2.locator('[data-a=ficha]
 await p2.click('[data-a=prepClose]'); await w(p2);
 // 7. Sin conexión
 await ctx.setOffline(true); await p2.reload(); await w(p2, 1200);
-await back(p2); await p2.click('nav [data-v=hoy]').catch(() => {}); await w(p2); await p2.click('[data-a=libOpen]'); await w(p2); await p2.click('.list [data-a=ficha] >> nth=3'); await w(p2);
-R.fichaSinConexion = /Ejecución/.test(await p2.locator('#sheet').innerText());
+await back(p2); await p2.click('nav [data-v=hoy]').catch(() => {}); await w(p2); await p2.click('[data-a=libOpen]'); await w(p2); await p2.click('[data-a=exView][data-p=lib][data-v=all]'); await w(p2); await p2.click('.exlist [data-a=ficha] >> nth=3'); await w(p2);
+R.fichaSinConexion = /Ejecución/i.test(await p2.locator('#sheet').innerText());
 await p2.click('#sheet button[data-a=closeSheet]'); await back(p2); await p2.click('nav [data-v=hoy]'); await w(p2);
 await p2.click('[data-a=prepOpen]:not([data-v])'); await w(p2); await p2.click('[data-a=prepSplit][data-v=legs]'); await p2.click('[data-a=prepGen]'); await w(p2);
 R.generaSinConexion = (await p2.locator('[data-a=prepRegen]').count()) >= 3;

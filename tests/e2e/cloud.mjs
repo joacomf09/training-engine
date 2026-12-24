@@ -62,7 +62,7 @@ await datos(p1); R.cardSinSesion = await p1.isVisible('[data-a=cloudSend]');
 await login(p1, 'a@example.com', '000000'); R.codigoMalo = await toastTxt(p1);
 await p1.fill('[data-c=code]', '123456'); await p1.click('[data-a=cloudVerify]'); await settle(p1);
 R.perfilA = await p1.evaluate(() => JSON.parse(localStorage.getItem('te.profile')));
-R.migracionOfrecida = await p1.isVisible('#sheet [data-a=migrateCopy]'); if (process.env.DBG) { console.log(JSON.stringify({ R, errs, ls: await p1.evaluate(() => ({ ...localStorage })), txt: (await p1.evaluate(() => document.body.innerText)).slice(0, 400) })); process.exit(2); }
+R.migracionOfrecida = await p1.waitForSelector('#sheet [data-a=migrateCopy]', { timeout: 4000 }).then(() => true, () => false); if (process.env.DBG) { console.log(JSON.stringify({ R, errs, ls: await p1.evaluate(() => ({ ...localStorage })), txt: (await p1.evaluate(() => document.body.innerText)).slice(0, 400) })); process.exit(2); }
 R.cuentaVaciaAntesDeCopiar = (await counts(p1)).series === 0;
 await p1.click('#sheet [data-a=migrateCopy]'); await p1.waitForTimeout(600);
 const aAfter = await dbOf(p1);

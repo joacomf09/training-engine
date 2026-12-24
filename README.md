@@ -1,4 +1,6 @@
-# Training Engine
+# FORZA (training-engine)
+
+> Diseño e interfaz: `docs/FORZA_DESIGN_SYSTEM.md` y `docs/FORZA_UI_RULES.md` (obligatorias). Agentes: `AGENTS.md`.
 
 Registro de entrenamiento de pesas para el iPhone (PWA, sin servidor). Cuenta series duras por grupo muscular y semana, sugiere la carga de cada ejercicio por doble progresión, marca estancamientos y registra natación e InBody.
 
