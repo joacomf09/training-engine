@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -2251,15 +2251,27 @@ document.addEventListener('input', e => {
   } else if (e.target.matches('#app input[data-f]')) readDraftInputs();
 });
 // − / +: un toque cambia un paso; mantener pulsado repite. Teclado (Enter/Espacio) también funciona.
-let holdT = null, holdI = null;
-const holdStop = () => { clearTimeout(holdT); clearInterval(holdI); holdT = holdI = null; };
+// Mantener apretado − / + repite el paso. En iOS a veces no llega el pointerup (teclado que se abre,
+// cambio de foco, re-render), y la repetición quedaba sola hasta el máximo: se corta ante cualquier
+// señal de que el dedo ya no está, y nunca dura más de ~3 s.
+let holdT = null, holdI = null, holdId = null, holdN = 0;
+const holdStop = () => { clearTimeout(holdT); clearInterval(holdI); holdT = holdI = holdId = null; holdN = 0; };
 document.addEventListener('pointerdown', e => {
-  const b = e.target.closest('[data-hold]'); if (!b) return;
+  holdStop();
+  const b = e.target.closest('[data-hold]'); if (!b || b.disabled) return;
   e.preventDefault(); readDraftInputs();
+  holdId = e.pointerId;
   const go = () => stepDraft(b.dataset.f, +b.dataset.v);
-  go(); holdT = setTimeout(() => { holdI = setInterval(go, 90); }, 420);
+  const rep = () => {
+    if (holdId == null || !b.isConnected || ++holdN > 30 || document.activeElement?.matches?.('input,textarea')) return holdStop();
+    go();
+  };
+  go(); holdT = setTimeout(() => { if (holdId != null) holdI = setInterval(rep, 90); }, 420);
 });
-['pointerup', 'pointercancel', 'pointerleave'].forEach(t => document.addEventListener(t, holdStop));
+['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'focusin', 'scroll'].forEach(t => window.addEventListener(t, holdStop, { capture: true, passive: true }));
+window.addEventListener('blur', holdStop);
+document.addEventListener('visibilitychange', holdStop);
+document.addEventListener('pointerout', e => { if (e.target.closest?.('[data-hold]') && !e.relatedTarget?.closest?.('[data-hold]')) holdStop(); });
 document.addEventListener('keydown', e => {
   const b = e.target.closest?.('[data-hold]');
   if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); readDraftInputs(); stepDraft(b.dataset.f, +b.dataset.v); }
