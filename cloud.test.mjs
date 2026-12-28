@@ -133,3 +133,16 @@ await assert.rejects(c3.list(), /Sin sesión/);
 }
 function now() { return Math.floor(Date.now() / 1000); }
 console.log('OK: nube opcional, código por email, Google con PKCE, versiones, confirmación remota, renovación única, cierre de sesión sin carreras y cuenta esperada');
+
+const appleUrl=new URL(await c3.providerUrl('apple','https://joacomf09.github.io/training-engine/'));
+assert.equal(appleUrl.searchParams.get('provider'),'apple');
+const reply=new URL(appleUrl.searchParams.get('redirect_to'));
+assert.equal(reply.searchParams.get('fs'),pk.get().state);
+reply.searchParams.set('code','reply-apple');
+assert.equal((await c3.handleRedirect(reply.href)).user_id,'g1');
+await assert.rejects(c3.handleRedirect(reply.href),/estado/);
+await assert.rejects(c3.providerUrl('otro','https://example.com/'),/Proveedor/);
+await assert.rejects(c3.handleRedirect('https://example.com/?error=access_denied'),/No se completó/);
+assert.equal(c3.providers.apple,false);
+assert.equal(c3.providers.google,false);
+console.log('OK: proveedor Apple simulado, retorno único, cancelación y proveedores apagados');

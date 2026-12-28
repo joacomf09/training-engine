@@ -16,6 +16,7 @@ await db.exec(`
   insert into auth.users values ('${A}'), ('${B}');
 `);
 await db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('./verify.sql', import.meta.url), 'utf8'));
 const payload = n => JSON.stringify({ app: 'training-engine', schema_version: 1, events: Array.from({ length: n }, (_, i) => ({ seq: i + 1 })) });
 const as = async (uid, sql, params = []) => {
   await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${uid || ''}', false); set role ${uid ? 'authenticated' : 'anon'};`);
