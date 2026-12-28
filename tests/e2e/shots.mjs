@@ -5,6 +5,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
 const U = process.env.U || 'http://127.0.0.1:8801/', OUT = process.env.OUT || '/tmp/shots', W = +(process.env.W || 390);
 mkdirSync(OUT, { recursive: true });
 const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+// 1.1.0: la bienvenida solo aparece la primera vez; estas pruebas empiezan ya pasadas.
+{ const nc = b.newContext.bind(b); b.newContext = async (...a) => { const c = await nc(...a); await c.addInitScript(() => { try { localStorage.setItem('te.welcomed', 'true'); } catch {} }); return c; }; }
 const errs = [];
 async function phone(seed) {
   const c = await b.newContext({ viewport: { width: W, height: 844 }, deviceScaleFactor: 2, isMobile: W < 700, hasTouch: true, serviceWorkers: 'block' });

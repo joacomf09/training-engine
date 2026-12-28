@@ -3,6 +3,8 @@
 const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
 const U = process.env.U || 'http://127.0.0.1:8801/', SB = 'https://demo-forza.supabase.co';
 const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+// 1.1.0: la bienvenida solo aparece la primera vez; estas pruebas empiezan ya pasadas.
+{ const nc = b.newContext.bind(b); b.newContext = async (...a) => { const c = await nc(...a); await c.addInitScript(() => { try { localStorage.setItem('te.welcomed', 'true'); } catch {} }); return c; }; }
 // Servidor simulado: un usuario por email; cada token ve solo sus filas (como RLS).
 const users = {}, rows = []; let failUploads = false;
 const route = async (ctx) => {
@@ -28,7 +30,7 @@ const route = async (ctx) => {
 const dev = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' };
 const R = {}; const errs = [];
 const page = async () => { const c = await b.newContext(dev); await route(c); const p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(1000); return { c, p }; };
-const datos = async p => { for (const sel of ['#sheet button[data-a=closeSheet]', '[data-a=tSkip]', 'button.back', '[data-a=toOverview]']) { const l = p.locator(sel).first(); if (await l.isVisible().catch(() => false)) { await l.click().catch(() => {}); await p.waitForTimeout(200); } } await p.click('nav [data-v=ajustes]'); await p.waitForTimeout(250); await p.click('[data-a=ajTab][data-v=datos]'); await p.waitForTimeout(250); };
+const datos = async p => { for (const sel of ['#sheet button[data-a=closeSheet]', '[data-a=tSkip]', 'button.back', '[data-a=toOverview]']) { const l = p.locator(sel).first(); if (await l.isVisible().catch(() => false)) { await l.click().catch(() => {}); await p.waitForTimeout(200); } } await p.click('nav [data-v=ajustes]'); await p.waitForTimeout(250); await p.click('[data-a=ajTab][data-v=cuenta]'); await p.waitForTimeout(250); };
 const login = async (p, email, code = '123456') => { await datos(p); await p.fill('[data-c=email]', email); await p.click('[data-a=cloudSend]'); await p.waitForTimeout(300); await p.fill('[data-c=code]', code); await p.click('[data-a=cloudVerify]'); await p.waitForTimeout(400); if (code === '123456') await settle(p); };
 const toastTxt = p => p.textContent('#toast');
 // Lee una base concreta: null = la activa (según te.profile), 'guest' = sin cuenta, o un id de cuenta.

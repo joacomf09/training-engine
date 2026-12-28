@@ -11,7 +11,11 @@
 // · Google entra con PKCE y un valor de estado propio; tokens sueltos en la dirección se rechazan.
 
 export const CLOUD_CONFIG = { url: '', anonKey: '' };
+// Proyecto FORZA (UE). Solo la URL pública y la clave PUBLICABLE: puede estar en el frontend por diseño.
+// Los permisos los decide Row Level Security en el servidor. Nunca poner aquí service_role ni secretos.
+export const FORZA_PROJECT = { url: 'https://clszxaexkbvugomindvs.supabase.co', anonKey: 'sb_publishable_54VfLY5UXNXvucr8DSTN6w_ts4RWdDo' };
 
+export const SOCIAL_LOGIN = { google: false, apple: false };
 const now = () => Math.floor(Date.now() / 1000);
 const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const randomString = (n = 32) => b64url(globalThis.crypto.getRandomValues(new Uint8Array(n)));
@@ -19,7 +23,7 @@ const lsStore = key => ({ get: () => { try { return JSON.parse(localStorage.getI
 
 export class CloudSessionChanged extends Error { constructor(msg = 'La sesión cambió; la operación se canceló') { super(msg); this.name = 'CloudSessionChanged'; } }
 
-export function createCloud({ url = CLOUD_CONFIG.url, anonKey = CLOUD_CONFIG.anonKey, fetchFn = (...a) => fetch(...a), storage, pkceStorage } = {}) {
+export function createCloud({ url = CLOUD_CONFIG.url || FORZA_PROJECT.url, anonKey = CLOUD_CONFIG.url ? CLOUD_CONFIG.anonKey : FORZA_PROJECT.anonKey, fetchFn = (...a) => fetch(...a), storage, pkceStorage } = {}) {
   const base = String(url || '').replace(/\/+$/, '');
   const configured = !!(base && anonKey);
   const store = storage || lsStore('te.cloud');
@@ -89,19 +93,25 @@ export function createCloud({ url = CLOUD_CONFIG.url, anonKey = CLOUD_CONFIG.ano
 
   return {
     configured,
+    providers: SOCIAL_LOGIN,
     session: () => { const s = store.get(); return s?.user_id ? s : null; },
     userId: () => store.get()?.user_id || null,
     onChange: f => { listeners.add(f); return () => listeners.delete(f); },
-    // Email con código de 6 dígitos (en una PWA de iOS un enlace mágico abriría Safari, no la app).
+    // Email con código (en una PWA de iOS un enlace mágico abriría Safari, no la app).
     sendCode: email => auth('otp', { email, create_user: true }, 'No se pudo enviar el código'),
     verifyCode: async (email, code) => { const g = gen; return keep(await auth('verify', { type: 'email', email, token: String(code).trim() }, 'Código incorrecto o vencido'), g, { email }); },
     // Google con PKCE: el verificador y el estado quedan en este dispositivo hasta la vuelta.
-    async googleUrl(redirectTo) {
+    googleUrl(redirectTo) { return this.providerUrl('google',redirectTo); },
+    async providerUrl(provider,redirectTo) {
+      if (!['google','apple'].includes(provider) || !configured) throw new Error('Proveedor no disponible');
+      const target = new URL(redirectTo);
+      if (target.protocol !== 'https:' && !['localhost','127.0.0.1'].includes(target.hostname)) throw new Error('El acceso requiere HTTPS');
       const verifier = randomString(48), state = randomString(16);
       const challenge = b64url(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
       pkce.set({ verifier, state, at: now() });
+      if (pkce.get()?.state !== state) throw new Error('Permití el almacenamiento en este navegador o usá tu correo');
       const back = `${redirectTo}${redirectTo.includes('?') ? '&' : '?'}fs=${state}`;
-      return `${base}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(back)}&code_challenge=${challenge}&code_challenge_method=s256`;
+      return `${base}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(back)}&code_challenge=${challenge}&code_challenge_method=s256`;
     },
     // Vuelta de Google. Devuelve la sesión, null si no hay nada que procesar, o falla si no es válida.
     async handleRedirect(href) {
@@ -109,6 +119,9 @@ export function createCloud({ url = CLOUD_CONFIG.url, anonKey = CLOUD_CONFIG.ano
       const h = new URLSearchParams(u.hash.replace(/^#/, ''));
       if (h.get('access_token')) throw new Error('Inicio de sesión rechazado: falta la verificación PKCE');
       const code = u.searchParams.get('code');
+      if (u.searchParams.has('error') || h.has('error')) {
+        pkce.set(null); throw new Error('No se completó el acceso. Podés volver a intentarlo o usar tu correo.');
+      }
       if (!code) return null;
       const p = pkce.get(); pkce.set(null);
       if (!p || !u.searchParams.get('fs') || u.searchParams.get('fs') !== p.state || now() - p.at > 900) throw new Error('Inicio de sesión rechazado: estado inválido o vencido');

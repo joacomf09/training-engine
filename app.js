@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -153,6 +153,14 @@ const countEvents = async name => { const d = await openDB(name); try { return a
 const hasTraining = evs => evs.some(e => !['INIT', 'PREF', 'BACKUP'].includes(e.type));
 // Después de entrar: pasar a la base de esa cuenta. Si la cuenta está vacía en este teléfono y
 // hay datos sin cuenta, se ofrece copiarlos (nunca se mueven ni se borran solos).
+function pendingArchive(id) {
+  if (!id) return null;
+  const info = readJSON(lsPrefix(id) + 'migrate', null);
+  return info && /^training-engine(?:[.]g[0-9]+)?$/.test(info.from) && readClaims()[info.from] === id ? info : null;
+}
+function guestSummary(evs) {
+  try { const st = E.replay([...evs].sort((a, b) => a.seq - b.seq)); const ss = Object.values(st.sessions || {}); return { sessions: ss.length, sets: st.sets.length, last: st.sets.map(x => x.date).sort().at(-1) || ss.map(x => x.date).sort().at(-1) || null, routines: Object.keys(st.routines || {}).length }; } catch { return null; }
+}
 async function enterAccount(userId) {
   const id = validProfile(userId); if (!id) throw new Error('Cuenta inválida');
   if (id === PROFILE) return false;
@@ -160,14 +168,14 @@ async function enterAccount(userId) {
   const [mine, guest] = await Promise.all([countEvents(profileDbName(id)), countEvents(src)]);
   writeProfile(id);
   // Solo se ofrecen datos sin cuenta que no pertenezcan ya a otra cuenta.
-  if (!hasTraining(mine) && hasTraining(guest) && !readClaims()[src]) try { localStorage.setItem(lsPrefix(id) + 'migrate', JSON.stringify({ from: src, events: guest.length })); } catch {}
+  if (!pendingArchive(id) && !hasTraining(mine) && hasTraining(guest) && !readClaims()[src]) try { localStorage.setItem(lsPrefix(id) + 'migrate', JSON.stringify({ from: src, events: guest.length, summary: guestSummary(guest) })); } catch {}
   hideAndReload(); return true;
 }
 function hideNow() { const a = $('#app'); if (a) a.innerHTML = ''; ST = E.replay([]); EVENTS = []; }
 function hideAndReload() { hideNow(); location.reload(); }
 async function boot() {
   // Vuelta del inicio con Google (PKCE). Sale de la dirección siempre, sea válida o no.
-  if (CLOUD.configured && (new URLSearchParams(location.search).has('code') || location.hash.includes('access_token='))) {
+  if (CLOUD.configured && (new URLSearchParams(location.search).has('code') || new URLSearchParams(location.search).has('error') || location.hash.includes('access_token=') || location.hash.includes('error='))) {
     const href = location.href; history.replaceState(null, '', location.pathname);
     try { const s = await CLOUD.handleRedirect(href); if (s && await enterAccount(s.user_id)) return; } catch (e) { setTimeout(() => toast(e.message || 'No se pudo iniciar sesión'), 300); }
   }
@@ -195,7 +203,8 @@ async function boot() {
       else { UI.draft={ ...d, setId: 'T' + uid() }; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
   }
   render(); checkUpdate();
-  if (PROFILE && LS.get('migrate')) { UI.tab = 'ajustes'; UI.ajustes = 'datos'; render(); openSheet('migrate', LS.get('migrate')); }
+  if (PROFILE && LS.get('cloudPending')) setTimeout(() => autoBackup(), 1500);
+  if (PROFILE && LS.get('migrate')) { UI.tab = 'ajustes'; UI.ajustes = 'cuenta'; render(); openSheet('migrate', LS.get('migrate')); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); keepAwake(); tick(); if (UI.tab === 'hoy' && !UI.screen) render(); } });
   setInterval(tick, 250);
 }
@@ -334,6 +343,7 @@ function render() {
   else if (UI.tab === 'hoy' && UI.screen === 'prep' && UI.prep) body = vPrep();
   else if (UI.tab === 'hoy' && UI.screen === 'library') body = vLibrary();
   else if (UI.tab === 'hoy' && UI.screen === 'session') { const o = E.openSession(ST); body = o && !o.stale ? vSession(o) : (UI.screen = null, vHoy()); }
+  else if (showWelcome()) body = vWelcome();
   else body = views[UI.tab]();
   $('#app').innerHTML = banner + body;
   $('#tabs').hidden = !!inLog;
@@ -1059,23 +1069,95 @@ function sheetExport() {
 // ---------- nube (opcional) ----------
 // Copia privada y versionada. Nunca reemplaza nada sola: restaurar pasa por la misma revisión que un archivo.
 const CLOUD = createCloud();
+// ---------- 1.1.0 · cuenta, bienvenida y respaldo automático ----------
+// Bienvenida: solo la primera vez, sin cuenta y sin entrenamientos. Nunca tapa una sesión en curso.
+function showWelcome() {
+  return CLOUD.configured && !PROFILE && UI.tab === 'hoy' && !UI.screen && !hasTraining(EVENTS) && !E.openSession(ST) && !LS.get('welcomed');
+}
+const LOGO_SVG = `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="var(--accent)"/><path d="M20 44c0-9 4-15 10-19l3-8 6 2-2 8c5 2 8 7 8 13 0 3-2 5-5 5H24c-2 0-4-1-4-1z" fill="#0B0C0E"/></svg>`;
+function vWelcome() {
+  const social = [['google', 'Google'], ['apple', 'Apple']].filter(([k]) => CLOUD.providers?.[k]);
+  return `<section class="welcome" style="min-height:70vh;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:var(--s3)">
+    <div>${LOGO_SVG}</div><h1 style="margin:0">FORZA</h1>
+    <p class="sub">Tu entrenamiento, serie por serie. Funciona sin internet; con una cuenta podés recuperarlo en otro teléfono.</p>
+    ${social.map(([k, l]) => `<button class="btn block" data-a="cloudSocial" data-v="${k}">Continuar con ${l}</button>`).join('')}
+    <button class="btn block" data-a="welcomeEmail">Continuar con correo electrónico</button>
+    <button class="btn block primary" data-a="welcomeSkip">Continuar sin cuenta</button>
+    <button class="btn small ghost" data-a="privacy">Privacidad</button></section>`;
+}
+// Estado del respaldo en la nube de ESTA cuenta (las claves LS ya llevan el prefijo de la cuenta).
+function syncStatus() {
+  if (!PROFILE || CLOUD.session()?.user_id !== PROFILE) return 'Guardado en este dispositivo';
+  if (UI.syncing) return 'Sincronizando…';
+  const pend = LS.get('cloudPending'), last = LS.get('cloudLast');
+  if (pend) return navigator.onLine === false ? 'Pendiente de conexión' : 'Revisar: la última copia no se pudo subir';
+  return last ? 'Sincronizado · ' + new Date(last).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Guardado en este dispositivo · todavía sin copia en la nube';
+}
+// Sube una copia nueva de la cuenta activa. Solo marca "Sincronizado" con la confirmación del servidor.
+// Si la cuenta cambia mientras sube, la nube rechaza la operación (expectUser) y no se marca nada.
+async function autoBackup({ quiet = true } = {}) {
+  const pid = PROFILE;
+  if (!pid || UI.syncing || CLOUD.session()?.user_id !== pid || !hasTraining(EVENTS)) return false;
+  if (navigator.onLine === false) { LS.set('cloudPending', { at: new Date().toISOString() }); return false; }
+  UI.syncing = true; if (UI.tab === 'ajustes') render();
+  try {
+    const evs = EVENTS.filter(e => e.type !== 'PHOTO');
+    const r = await CLOUD.upload(E.makeBackup(evs, APP_VERSION), { sets: ST.sets.length, photos: false, device: navigator.platform || null }, pid);
+    if (PROFILE !== pid) return false;
+    LS.set('cloudPending', null); LS.set('cloudLast', r.created_at);
+    if (!quiet) toast('Copia guardada y confirmada en la nube');
+    return true;
+  } catch (e) {
+    if (PROFILE === pid) LS.set('cloudPending', { at: new Date().toISOString() });
+    if (!quiet) cloudErr(e);
+    return false;
+  } finally { UI.syncing = false; if (UI.tab === 'ajustes' && !UI.screen) render(); }
+}
+window.addEventListener('online', () => { if (LS.get('cloudPending')) autoBackup(); });
+function sheetPrivacy() {
+  return `${sheetHead('Privacidad')}
+  <p class="sub">Sin cuenta, todo queda solo en este teléfono. Con cuenta, FORZA guarda copias privadas de tus entrenamientos (series, rutinas, ejercicios propios, mediciones y preferencias) en un servidor de la Unión Europea, para que puedas recuperarlas en otro teléfono.</p>
+  <p class="sub">Las fotos nunca se suben. Solo vos podés ver, crear o borrar tus copias. No vendemos ni compartimos tus datos, y no hay publicidad.</p>
+  <p class="sub">Podés exportar tus datos o borrar tus copias de la nube cuando quieras desde Ajustes → Mi cuenta.</p>`;
+}
 function cloudCard() {
   if (!CLOUD.configured) return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Todavía no está activada. FORZA funciona igual sin cuenta y sin internet; tus datos siguen en este teléfono.</p></div>`;
   const s = CLOUD.session?.(), c = UI.cloud || {};
-  if (!s || s.user_id !== PROFILE) return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Opcional. Guardá copias privadas para recuperar tus datos en otro teléfono. Entrenar no requiere cuenta.</p>
-    <label class="field">Email<input data-c="email" type="email" inputmode="email" autocomplete="email" value="${esc(c.email || '')}"></label>
-    ${c.sent ? `<label class="field">Código de 6 dígitos<input data-c="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><button class="btn primary block" data-a="cloudVerify">Entrar</button>` : `<button class="btn block" data-a="cloudSend">Enviarme un código</button>`}
-    <button class="btn block ghost" style="margin-top:8px" data-a="cloudGoogle">Entrar con Google</button></div>`;
+  if (!s || s.user_id !== PROFILE) {
+    const social = [['google','Google'],['apple','Apple']].filter(([key])=>CLOUD.providers?.[key]);
+    return `<section class="card"><h3>${c.sent?'Revisá tu correo':'Tu cuenta de FORZA'}</h3>
+    ${c.sent ? `<p class="sub">Ingresá el código que enviamos a <b style="overflow-wrap:anywhere">${esc(c.email)}</b>.</p>
+    <label class="field">Código de acceso<input data-c="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+    <button class="btn primary block" data-a="cloudVerify">Entrar</button>
+    <div class="row wrap"><button class="btn small ghost" data-a="cloudSend">Reenviar código</button><button class="btn small ghost" data-a="changeEmail">Cambiar correo</button></div>` :
+    `<p class="sub">Iniciá sesión o creá tu cuenta para guardar y recuperar copias privadas de tus entrenamientos.</p>
+    ${social.map(([key,label])=>`<button class="btn block" style="margin-bottom:8px" data-a="cloudSocial" data-v="${key}">Continuar con ${label}</button>`).join('')}
+    <label class="field">Correo electrónico<input data-c="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" value="${esc(c.email || '')}"></label>
+    <button class="btn block primary" data-a="cloudSend">Enviarme un código</button>
+    <p class="tiny">Podés seguir entrenando sin cuenta. Las copias se suben cuando vos lo decidís.</p>`}
+    </section>`;
+  }
   const list = c.list ? (c.list.length ? c.list.map(b => `<div class="row between" style="min-height:48px;border-bottom:1px solid var(--line)"><div><div>${new Date(b.created_at).toLocaleString('es-ES')}</div><div class="tiny">${b.sets_count} series · ${b.events_count} eventos${b.photos ? ' · con fotos' : ''}${b.device ? ' · ' + esc(b.device) : ''}</div></div><button class="btn small" data-a="cloudRestore" data-v="${esc(b.id)}">Restaurar…</button></div>`).join('') : '<p class="sub">Todavía no hay copias.</p>') : '';
   return `<div class="card"><h3>Copia en la nube</h3><p class="sub">Cuenta: ${esc(s.email || 'cuenta conectada')}. Lo que ves en la app es de esta cuenta; al cerrar sesión vuelven tus datos sin cuenta.</p>
+    ${pendingArchive(PROFILE) ? '<button class="btn block" data-a="resumeArchive">Recuperar copia pendiente</button>' : ''}
     <div class="row wrap"><button class="btn small primary" data-a="cloudUpload">Subir copia ahora</button><button class="btn small" data-a="cloudList">Ver copias</button><button class="btn small ghost" data-a="cloudOut">Cerrar sesión</button></div>
-    <p class="tiny">Cada copia es una versión nueva; ninguna se sobrescribe. Incluye series, rutinas, planes semanales, ejercicios propios, fichas y preferencias. Sin fotos: quedan solo en el teléfono.</p>${list}</div>`;
+    <p class="tiny">Estado: <b>${esc(syncStatus())}</b>. Al terminar cada entrenamiento se sube una copia nueva; sin conexión queda pendiente y se sube al volver.</p>
+    <p class="tiny">Cada copia es una versión nueva; ninguna se sobrescribe. Incluye series, rutinas, planes semanales, ejercicios propios, fichas y preferencias. Sin fotos: quedan solo en el teléfono.</p>${list}
+    <div class="row wrap" style="margin-top:var(--s3)"><button class="btn small ghost" data-a="privacy">Privacidad</button><button class="btn small ghost" data-a="cloudWipe">Borrar mis copias de la nube</button></div></div>`;
 }
 function sheetMigrate() {
-  const n = UI.sdraft?.events || 0;
-  return `<h2>¿Copiar tus datos a esta cuenta?</h2><p class="sub">En este teléfono hay ${n} registros de entrenamiento usados sin cuenta. Esta cuenta está vacía.</p>
+  if (pendingArchive(PROFILE)) return `<h2>Copia pendiente</h2>
+    <p class="sub">El historial original sigue guardado en este teléfono. Podés recuperarlo desde Ajustes → Mi cuenta.</p>
+    ${hasTraining(EVENTS) ? '<p>Ya hay entrenamientos en esta cuenta. Guardá el historial anterior en un archivo para conservar ambas copias.</p>' : '<button class="btn primary block" data-a="migrateCopy">Reintentar copia</button>'}
+    <button class="btn block" data-a="exportArchive">Guardar original en archivo</button>
+    <button class="btn ghost block" data-a="migrateSkip">Más tarde</button>`;
+  const n = UI.sdraft?.events || 0, sm = UI.sdraft?.summary;
+  return `<h2>Encontramos entrenamientos guardados en este dispositivo</h2><p class="sub">¿Querés incorporarlos a tu cuenta? Esta cuenta está vacía.</p>
+  ${sm ? `<div class="stats" style="margin:var(--s3) 0"><div><b>${sm.sessions}</b><span class="tiny"> entrenamientos</span></div><div><b>${sm.sets}</b><span class="tiny"> series</span></div><div><b>${sm.routines}</b><span class="tiny"> rutinas</span></div></div><p class="tiny">Último registro: ${sm.last ? esc(new Date(sm.last + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })) : '—'} · ${n} registros en total</p>` : `<p class="sub">${n} registros sin cuenta.</p>`}
   <p class="sub">Si los copiás, pasan a ser de esta cuenta: al cerrar sesión, FORZA sin cuenta empieza vacío y esos datos no se pueden copiar a otra cuenta. Nada se borra: el original queda guardado en el teléfono.</p>
-  <button class="btn primary block" data-a="migrateCopy">Copiar a mi cuenta</button><button class="btn ghost block" style="margin-top:8px" data-a="migrateSkip">Empezar la cuenta vacía</button>`;
+  <button class="btn primary block" data-a="migrateCopy">Incorporar a mi cuenta</button>
+  <button class="btn block" style="margin-top:8px" data-a="exportArchive">Exportar una copia</button>
+  <button class="btn ghost block" style="margin-top:8px" data-a="migrateSkip">Ahora no</button>`;
 }
 const cloudErr = e => toast(navigator.onLine === false ? 'Sin conexión: tus datos siguen en el teléfono' : (e.message || 'Error de la nube'));
 function sheetConfirmImport() {
@@ -1113,7 +1195,7 @@ function sheetMachine() {
     ${loose && !cur ? `<p class="note"><b>Ojo:</b> si elegís una máquina con nombre, tus ${plural(loose, 'serie anterior', 'series anteriores')} sin identificar dejan de compararse con las nuevas, salvo que las asignes a esa máquina.</p>` : ''}
     ${loose && cur ? `<div class="note adj"><b>${plural(loose, 'serie', 'series')} sin máquina</b> quedan fuera de la comparación con «${esc(cur)}». Si las hiciste en esta misma máquina, asignalas: vuelven a contar para progresión y récords.<div style="margin-top:8px"><button class="btn small" data-a="machineAssign">Asignar a «${esc(cur)}»</button></div></div>` : ''}`;
 }
-const SHEETS = { exFilters: sheetExFilters, migrate: sheetMigrate, prepItem: sheetPrepItem, ficha: sheetFicha, exNew: sheetExNew, finished:()=>finishCard(UI.sdraft.id), machine: sheetMachine,  muscle: sheetMuscle, swim: sheetSwim, body: sheetBody, measure: sheetMeasure, weight: sheetWeight, end: sheetEnd, session: sheetSession, editSet: sheetEditSet, picker: sheetPicker, gymPick: sheetGymPick, gymEdit: sheetGymEdit, photoCmp: sheetPhotoCmp, exportS: sheetExport, confirmImport: sheetConfirmImport, paste: sheetPaste, ai: sheetAI, planWhy: sheetPlanWhy };
+const SHEETS = { privacy: sheetPrivacy, exFilters: sheetExFilters, migrate: sheetMigrate, prepItem: sheetPrepItem, ficha: sheetFicha, exNew: sheetExNew, finished:()=>finishCard(UI.sdraft.id), machine: sheetMachine,  muscle: sheetMuscle, swim: sheetSwim, body: sheetBody, measure: sheetMeasure, weight: sheetWeight, end: sheetEnd, session: sheetSession, editSet: sheetEditSet, picker: sheetPicker, gymPick: sheetGymPick, gymEdit: sheetGymEdit, photoCmp: sheetPhotoCmp, exportS: sheetExport, confirmImport: sheetConfirmImport, paste: sheetPaste, ai: sheetAI, planWhy: sheetPlanWhy };
 function renderSheet() {
   const el = $('#sheet');
   if (!UI.sheet) { el.className = ''; el.innerHTML = ''; return; }
@@ -1491,13 +1573,14 @@ function vCuerpo() {
 function vAjustes() {
   const S = ST.settings, gym = E.activeGym(ST), g = UI.ajustes;
   // 1.0: lista agrupada al estilo de los ajustes del teléfono; cada fila abre su sección.
-  const GROUPS = [['profile', 'Perfil', 'Nombre, objetivo y metas'], ['plan', 'Entrenamiento', 'Bloque, prioridades, duración y descansos'], ['equipo', 'Gimnasios y equipamiento', `${gym.name} · barra, discos e incrementos`], ['prefs', 'Apariencia y experiencia', 'Tema, sonido, vibración y pantalla'], ['datos', 'Datos y respaldos', ST.lastBackup ? `Último respaldo ${new Date(ST.lastBackup).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}` : 'Todavía sin respaldo']];
+  const GROUPS = [...(CLOUD.configured ? [['cuenta', 'Mi cuenta', PROFILE && CLOUD.session()?.user_id === PROFILE ? (CLOUD.session().email || 'Cuenta conectada') + ' · ' + syncStatus() : 'Sin cuenta · tus datos están en este teléfono']] : []), ['profile', 'Perfil', 'Nombre, objetivo y metas'], ['plan', 'Entrenamiento', 'Bloque, prioridades, duración y descansos'], ['equipo', 'Gimnasios y equipamiento', `${gym.name} · barra, discos e incrementos`], ['prefs', 'Apariencia y experiencia', 'Tema, sonido, vibración y pantalla'], ['datos', 'Datos y respaldos', ST.lastBackup ? `Último respaldo ${new Date(ST.lastBackup).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}` : 'Todavía sin respaldo']];
   if (!g) {
     const cov = L.fichaCoverage(ST, E.allExercises(ST).filter(x => !x.archived));
     return `<h1>Ajustes</h1><div class="list" style="margin-top:var(--s3)">${GROUPS.map(([k, l, d]) => `<button class="item" data-a="ajTab" data-v="${k}" style="min-height:64px"><div class="grow"><div class="name">${l}</div><div class="tiny">${esc(d)}</div></div>${ICON.chev}</button>`).join('')}</div>
       ${sectionHead('Acerca de FORZA')}<div class="rows"><div><span class="sub">Versión</span><span class="num">${APP_VERSION}</span></div><div><span class="sub">Ejercicios</span><span class="num">${cov.total}</span></div><div><span class="sub">Fichas revisadas por Cayo</span><span class="num">${cov.revisadas} de ${cov.conFicha}</span></div><div><span class="sub">Datos</span><span>Guardados en este teléfono</span></div></div>`;
   }
   let h = `<div class="top"><button class="back" data-a="ajTab" data-v="">${ICON.back}Ajustes</button></div><h1>${esc((GROUPS.find(x => x[0] === g) || [, 'Ajustes'])[1])}</h1>`;
+  if (g === 'cuenta') return h + cloudCard();
   if (g==='profile' || g==='prefs') return h + optionsView(g==='profile') + (g==='prefs' ? `<div class="card"><h3>Apariencia</h3><div class="chips">${[['dark', 'Oscuro'], ['light', 'Claro'], ['auto', 'Según el teléfono']].map(([k, l]) => `<button class="chip s" data-a="theme" data-v="${k}" aria-pressed="${(LS.get('theme') || 'dark') === k}">${l}</button>`).join('')}</div></div>` : '');
   if (g === 'plan') {
     const mi = E.mesoInfo(ST, today());
@@ -1527,7 +1610,7 @@ function vAjustes() {
     h += `<div class="card"><h3>Respaldo</h3><p class="sub">${ST.lastBackup ? 'Último archivo generado: ' + new Date(ST.lastBackup).toLocaleString('es-ES') : 'Nunca respaldado.'} Borrar el ícono de la pantalla de inicio borra todos los datos.</p>
       <div class="row wrap"><button class="btn small" data-a="exportSheet">Exportar…</button><label class="btn small" style="display:inline-flex;align-items:center">Importar<input type="file" accept="application/json,.json" data-a="importBackup" hidden></label><button class="btn small" data-a="pasteSheet">Pegar respaldo</button></div>
       <p class="tiny">Antes de reemplazar, la app reconstruye el respaldo en memoria y te muestra los recuentos.</p></div>
-    ${cloudCard()}
+    ${CLOUD.configured ? '' : cloudCard()}
     <div class="card"><h3>Análisis</h3><div class="row wrap"><button class="btn small" data-a="aiSheet">Copiar para IA…</button><button class="btn small" data-a="exportCSV">Series en CSV</button></div></div>
 
     <div class="card"><h3>Versión ${APP_VERSION}</h3><p class="tiny">${ST.eventCount} eventos en este teléfono.</p><button class="btn small" data-a="checkUpdate">Buscar actualización</button></div>`;
@@ -1950,6 +2033,7 @@ const A = {
       if (evs.length) toast(`Sensaciones guardadas: ajustan ${evs.length} músculo${evs.length > 1 ? 's' : ''}`);
     }
     if (lock) { lock.release().catch(() => {}); lock = null; }
+    if (o) autoBackup();
     if (el.dataset.v === 'backup') exportBackup('full');
   },
   discard: async el => { if (!armed(el, 'Tocá otra vez: se borra la sesión')) return; const o = E.openSession(ST); stopTimer(); UI.draft = null; LS.set('draft', null); LS.set('drafts',null); LS.set('draftSlots',null); UI.screen = null; if (o) await emit('DEL', { id: o.id }); },
@@ -2010,9 +2094,42 @@ const A = {
   pasteSheet: () => openSheet('paste', {}),
   savePaste: () => { const txt = $('#sheet [data-s=text]')?.value || ''; try { const evs = E.parseBackup(txt); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e instanceof SyntaxError ? 'El texto no es JSON válido' : e.message); } },
   importBackup: async el => { try { const evs = E.parseBackup(await readFile(el)); openSheet('confirmImport', { events: evs, verify: E.verifyBackup(evs) }); } catch (e) { toast(e.message || 'Archivo inválido'); } finally { el.value = ''; } },
-  cloudSend: async () => { const email = ($('[data-c=email]')?.value || '').trim(); if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Revisá el email'); try { await CLOUD.sendCode(email); UI.cloud = { email, sent: true }; render(); toast('Te mandamos un código'); } catch (e) { cloudErr(e); } },
-  cloudVerify: async () => { const code = ($('[data-c=code]')?.value || '').trim(); try { const s = await CLOUD.verifyCode(UI.cloud.email, code); UI.cloud = {}; if (!(await enterAccount(s.user_id))) { render(); toast('Sesión iniciada'); } } catch (e) { cloudErr(e); } },
-  cloudGoogle: async () => { try { location.href = await CLOUD.googleUrl(location.origin + location.pathname); } catch (e) { cloudErr(e); } },
+  welcomeSkip: () => { LS.set('welcomed', true); render(); },
+  welcomeEmail: () => { LS.set('welcomed', true); UI.tab = 'ajustes'; UI.ajustes = 'cuenta'; window.scrollTo(0, 0); render(); setTimeout(() => $('[data-c=email]')?.focus(), 50); },
+  privacy: () => openSheet('privacy', {}),
+  cloudWipe: async el => {
+    const pid = PROFILE; if (!pid || CLOUD.session()?.user_id !== pid) return;
+    if (!armed(el, 'Tocá otra vez para borrar TODAS tus copias de la nube. Lo de este teléfono no se toca')) return;
+    try { const list = await CLOUD.list(pid); for (const b of list) await CLOUD.remove(b.id, pid); LS.set('cloudLast', null); UI.cloud = { ...UI.cloud, list: await CLOUD.list(pid) }; render(); toast(list.length ? `Borradas ${list.length} copias de la nube` : 'No había copias en la nube'); }
+    catch (e) { cloudErr(e); }
+  },
+  changeEmail: () => { if(!UI.authBusy){ UI.cloud={email:UI.cloud?.email||''};render(); } },
+  cloudSend: async el => {
+    if(UI.authBusy)return;
+    const email = (UI.cloud?.sent ? UI.cloud.email : $('[data-c=email]')?.value || '').trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Revisá el correo');
+    UI.authBusy=true; el.disabled=true;
+    try { await CLOUD.sendCode(email); UI.cloud={email,sent:true}; render(); toast('Te mandamos un código'); }
+    catch(e){toast(e.status===429?'Esperá un momento antes de pedir otro código':'No se pudo enviar el código. Revisá el correo y tu conexión.');}
+    finally {UI.authBusy=false;el.disabled=false;}
+  },
+  cloudVerify: async el => {
+    if(UI.authBusy||!UI.cloud?.sent)return;
+    const code=($('[data-c=code]')?.value||'').trim();
+    if(!/^\d{6,10}$/.test(code))return toast('Revisá el código del correo');
+    UI.authBusy=true;el.disabled=true;
+    try { const s=await CLOUD.verifyCode(UI.cloud.email,code); UI.cloud={}; if(!(await enterAccount(s.user_id))){render();toast('Sesión iniciada');} }
+    catch(e){toast(navigator.onLine===false?'Sin conexión':e.status===429?'Esperá antes de volver a intentar':'No se pudo entrar. Revisá el código o pedí uno nuevo.');}
+    finally {UI.authBusy=false;el.disabled=false;}
+  },
+  cloudSocial: async el => {
+    const provider=el.dataset.v;
+    if(UI.authBusy||!CLOUD.providers?.[provider])return;
+    UI.authBusy=true;el.disabled=true;
+    try {location.href=await CLOUD.providerUrl(provider,location.origin+location.pathname);}
+    catch(e){cloudErr(e);}
+    finally {UI.authBusy=false;el.disabled=false;}
+  },
   // Cerrar sesión oculta los datos de la cuenta enseguida y vuelve a "sin cuenta". No borra nada.
   // Los datos de la cuenta se ocultan antes de hablar con la nube: una red lenta no los deja a la vista.
   cloudOut: async el => { if (!armed(el, 'Tocá otra vez para cerrar sesión. Tus datos de esta cuenta quedan guardados en el teléfono')) return; writeProfile(null); hideNow(); await Promise.race([CLOUD.signOut(), new Promise(r => setTimeout(r, 2500))]); location.reload(); },
@@ -2033,13 +2150,27 @@ const A = {
       if (hasTraining(EVENTS)) throw new Error('Esta cuenta ya tiene entrenamientos; no se mezclan. Usá Respaldo para combinarlos a mano');
       await replaceAll(guest); LS.set('migrate', null); closeSheet(); render();
       toast(`Copiados ${guest.length} registros a tu cuenta. Sin cuenta empieza vacío; el original queda guardado en el teléfono`);
-    } catch (e) { toast(e.message || 'No se pudo copiar'); }
+    } catch (e) { if(pendingArchive(PROFILE)) { render(); renderSheet(); } toast(e.message || 'No se pudo copiar'); }
   },
-  migrateSkip: () => { LS.set('migrate', null); closeSheet(); toast('La cuenta empieza vacía. Los datos sin cuenta siguen en el teléfono'); },
+  resumeArchive: () => { const info=pendingArchive(PROFILE); if(info) openSheet('migrate',info); },
+  exportArchive: async () => {
+    const id=PROFILE, src=()=>{ const m=pendingArchive(id)||LS.get('migrate'); return m && /^training-engine(?:[.]g[0-9]+)?$/.test(m.from) ? m : null; }, info=src();
+    if(!info || readProfile()!==id || CLOUD.session()?.user_id!==id) return;
+    try {
+      const events=(await countEvents(info.from)).sort((a,b)=>a.seq-b.seq);
+      if(readProfile()!==id || CLOUD.session()?.user_id!==id || src()?.from!==info.from)return;
+      if(!E.verifyBackup(events).ok) return toast('No se pudo verificar el archivo original');
+      await download(JSON.stringify(E.makeBackup(events,APP_VERSION)), 'forza-original-'+today()+'.json','application/json');
+    } catch(e) { if(e.name!=='AbortError')toast('No se pudo exportar la copia original'); }
+  },
+  migrateSkip: () => {
+    if(pendingArchive(PROFILE)){closeSheet();render();return toast('Copia pendiente en Ajustes → Mi cuenta');}
+    LS.set('migrate', null); closeSheet(); toast('La cuenta empieza vacía. Los datos sin cuenta siguen en el teléfono'); },
   cloudUpload: async el => {
     // Teléfono compartido: si los datos de este teléfono ya se subieron con otra cuenta, pedir confirmación.
     // Solo se sube a la cuenta dueña de estos datos (si la sesión cambió, la nube rechaza la operación).
     if (!PROFILE) return toast('Entrá con tu cuenta para subir copias');
+    LS.set('cloudPending', null);
     const evs = EVENTS.filter(e => e.type !== 'PHOTO');
     try { const r = await CLOUD.upload(E.makeBackup(evs, APP_VERSION), { sets: ST.sets.length, photos: false, device: navigator.platform || null }, PROFILE); await emit('BACKUP', { events: evs.length, via: 'nube', photos: false }, { silent: true }); UI.cloud = { ...UI.cloud, list: await CLOUD.list(PROFILE) }; render(); toast('Copia guardada y confirmada en la nube: ' + new Date(r.created_at).toLocaleTimeString('es-ES')); }
     catch (e) { cloudErr(e); }

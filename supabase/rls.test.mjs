@@ -16,6 +16,7 @@ await db.exec(`
   insert into auth.users values ('${A}'), ('${B}');
 `);
 await db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('./verify.sql', import.meta.url), 'utf8'));
 const payload = n => JSON.stringify({ app: 'training-engine', schema_version: 1, events: Array.from({ length: n }, (_, i) => ({ seq: i + 1 })) });
 const as = async (uid, sql, params = []) => {
   await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${uid || ''}', false); set role ${uid ? 'authenticated' : 'anon'};`);
@@ -36,4 +37,8 @@ await assert.rejects(as(null, 'select * from public.backups'), /permission denie
 await assert.rejects(as(A, "insert into public.backups (app_version, schema_version, events_count, sets_count, payload) values ('x',1,0,0,'{\"app\":\"otra\",\"events\":[]}')"), /payload_es_forza/, 'solo respaldos de FORZA');
 assert.equal((await as(A, 'delete from public.backups where id = $1 returning id', [a1.id])).rows.length, 1, 'A puede borrar las suyas');
 assert.equal((await as(A, 'select * from public.backups')).rows.length, 1);
-console.log('OK: aislamiento entre cuentas, sin edición, sin acceso anónimo, solo respaldos de FORZA');
+// Cuota: cada cuenta conserva sus 50 copias más recientes, sin tocar las de otra cuenta.
+for (let i = 0; i < 55; i++) await ins(A, 1);
+assert.equal((await as(A, 'select * from public.backups')).rows.length, 50, 'A conserva 50 copias');
+assert.equal((await as(B, 'select * from public.backups')).rows.length, 1, 'la poda de A no toca a B');
+console.log('OK: aislamiento entre cuentas, sin edición, sin acceso anónimo, solo respaldos de FORZA, cuota de 50 por cuenta');
