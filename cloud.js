@@ -11,6 +11,9 @@
 // · Google entra con PKCE y un valor de estado propio; tokens sueltos en la dirección se rechazan.
 
 export const CLOUD_CONFIG = { url: '', anonKey: '' };
+// Proyecto FORZA (UE). Solo la URL pública y la clave PUBLICABLE: puede estar en el frontend por diseño.
+// Los permisos los decide Row Level Security en el servidor. Nunca poner aquí service_role ni secretos.
+export const FORZA_PROJECT = { url: 'https://clszxaexkbvugomindvs.supabase.co', anonKey: 'sb_publishable_54VfLY5UXNXvucr8DSTN6w_ts4RWdDo' };
 
 export const SOCIAL_LOGIN = { google: false, apple: false };
 const now = () => Math.floor(Date.now() / 1000);
@@ -20,7 +23,7 @@ const lsStore = key => ({ get: () => { try { return JSON.parse(localStorage.getI
 
 export class CloudSessionChanged extends Error { constructor(msg = 'La sesión cambió; la operación se canceló') { super(msg); this.name = 'CloudSessionChanged'; } }
 
-export function createCloud({ url = CLOUD_CONFIG.url, anonKey = CLOUD_CONFIG.anonKey, fetchFn = (...a) => fetch(...a), storage, pkceStorage } = {}) {
+export function createCloud({ url = CLOUD_CONFIG.url || FORZA_PROJECT.url, anonKey = CLOUD_CONFIG.url ? CLOUD_CONFIG.anonKey : FORZA_PROJECT.anonKey, fetchFn = (...a) => fetch(...a), storage, pkceStorage } = {}) {
   const base = String(url || '').replace(/\/+$/, '');
   const configured = !!(base && anonKey);
   const store = storage || lsStore('te.cloud');

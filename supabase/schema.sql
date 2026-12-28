@@ -34,3 +34,16 @@ create policy backups_delete_own on public.backups for delete to authenticated u
 
 revoke all on public.backups from public, anon, authenticated;
 grant select, insert, delete on public.backups to authenticated;
+
+-- Cuota del plan gratuito: cada cuenta conserva sus 50 copias más recientes; las más viejas se retiran solas.
+create or replace function public.backups_prune() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  delete from public.backups b
+  where b.user_id = new.user_id
+    and b.id in (select x.id from public.backups x where x.user_id = new.user_id order by x.created_at desc, x.id offset 50);
+  return null;
+end $$;
+revoke all on function public.backups_prune() from public, anon, authenticated;
+drop trigger if exists backups_prune_after_insert on public.backups;
+create trigger backups_prune_after_insert after insert on public.backups for each row execute function public.backups_prune();

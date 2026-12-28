@@ -1,9 +1,13 @@
 // Pruebas del cliente de nube con un servidor simulado (sin red, sin cuentas reales).
 import assert from 'node:assert/strict';
-import { createCloud, CLOUD_CONFIG } from './cloud.js';
+import { createCloud, CLOUD_CONFIG, FORZA_PROJECT } from './cloud.js';
 
-assert.equal(CLOUD_CONFIG.url, '', 'el repo no trae un proyecto configurado');
-assert.equal(createCloud({ storage: mem() }).configured, false, 'sin configuración la nube queda apagada');
+assert.equal(CLOUD_CONFIG.url, '', 'sin configuración de prueba inyectada');
+assert.match(FORZA_PROJECT.url, /^https:\/\/[a-z0-9]+\.supabase\.co$/, 'proyecto FORZA por HTTPS');
+assert.match(FORZA_PROJECT.anonKey, /^sb_publishable_/, 'solo la clave publicable en el frontend');
+assert.doesNotMatch(JSON.stringify(FORZA_PROJECT), /service_role|sb_secret_/, 'ningún secreto en el repo');
+assert.equal(createCloud({ url: '', anonKey: '', storage: mem() }).configured, false, 'sin configuración la nube queda apagada');
+assert.equal(createCloud({ storage: mem() }).configured, true, 'por defecto usa el proyecto FORZA');
 
 function mem() { let v = null; return { get: () => v, set: x => { v = x; } }; }
 const calls = [];

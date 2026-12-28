@@ -11,6 +11,8 @@ const FOTO = TMP + '/foto.jpg'; fs.writeFileSync(FOTO, Buffer.from('/9j/4AAQSkZJ
 const U = process.env.U || 'http://127.0.0.1:8801/';
 const R = {}; const errs = [];
 const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+// 1.1.0: la bienvenida solo aparece la primera vez; estas pruebas empiezan ya pasadas.
+{ const nc = b.newContext.bind(b); b.newContext = async (...a) => { const c = await nc(...a); await c.addInitScript(() => { try { localStorage.setItem('te.welcomed', 'true'); } catch {} }); return c; }; }
 const dev = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, acceptDownloads: true };
 const watch = p => { p.on('pageerror', e => errs.push('PAGE ' + e.message)); p.on('console', m => { if (m.type() === 'error' && !/fonts|ERR_|Failed to load resource/.test(m.text())) errs.push('CONSOLE ' + m.text()); }); };
 const idb = p => p.evaluate(async () => new Promise(res => { const r = indexedDB.open('training-engine', 1); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }));
