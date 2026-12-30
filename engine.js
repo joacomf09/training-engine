@@ -482,6 +482,12 @@ export function planDay(state, dayId, date) {
   if (calves && !items.some(it=>it.ex==='gemelos')) {
     push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets, { baseSets: calves.sets });
   }
+  // 1.0.2: hip thrust en todos los días de pierna (énfasis en glúteos de Joaquín), aunque el día no lo traiga fijo.
+  const legDay = ['cuadriceps', 'isquios', 'gluteos'].some(m => (day.focus[m] || 0) > 0) || !!calves;
+  if (legDay && !items.some(it => it.ex === 'hip_thrust') && !unavailable.has('hip_thrust')) {
+    const ht = day.pool.find(it => it.ex === 'hip_thrust') || I('hip_thrust', 3, 8, 10, 0);
+    push(ht, mi.deload ? 2 : ht.sets, { anchor: true, baseSets: ht.sets });
+  }
   const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
   const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
   const pool = [...day.pool].sort((a, b) => {

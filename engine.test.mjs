@@ -221,6 +221,12 @@ ok('cierre de sesión con hora indicada (cierre automático)', () => {
   assert.equal(st.sessions.x.end, '2027-01-12T12:00:00.000Z');
 });
 
+ok('hip thrust en todos los días de pierna', () => {
+  seq = 0;
+  for (const d of ['d1', 'd4']) assert.ok(E.planDay(E.replay([]), d, '2027-01-12').items.some(x => x.ex === 'hip_thrust'), d);
+  assert.ok(!E.planDay(E.replay([]), 'd3', '2027-01-12').items.some(x => x.ex === 'hip_thrust'), 'no en pecho');
+});
+
 ok('peso muerto y rumano no van el mismo día', () => {
   seq = 0;
   for (const d of ['d1', 'd2', 'd3', 'd4', 'd5', 'd6']) {
