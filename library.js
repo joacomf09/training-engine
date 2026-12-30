@@ -653,10 +653,43 @@ export function fichaCoverage(state, list) {
   for (const x of list) { const f = fichaOf(state, x); if (!f) { out.sinFicha++; continue; } out.conFicha++; if (f.reviewed) out.revisadas++; else out.pendientes++; if (f.attribution) out.automaticas++; }
   return out;
 }
+// 1.0.2: palabras clave para todos los ejercicios (nombres de músculos y formas coloquiales) y búsqueda tolerante:
+// sin acentos, singular/plural, prefijos y errores de una o dos letras ("outductores" → abducción).
+const MUSCLE_WORDS = {
+  cuadriceps: 'cuadriceps cuadri muslo pierna', isquios: 'isquiotibiales isquios femoral femorales pierna', gluteos: 'gluteos gluteo cola culo pompa trasero cadera',
+  gemelos: 'gemelos pantorrillas soleo', aductores: 'aductores aductor entrepierna', abductores: 'abductores abductor outductor outductores cadera',
+  pecho: 'pecho pectorales pectoral', espalda: 'espalda dorsales dorsal lats', lumbares: 'lumbares lumbar zona baja',
+  hombro: 'hombros hombro deltoides', delt_ant: 'hombro deltoides anterior frontal', delt_lat: 'hombro deltoides lateral vuelos', delt_post: 'hombro deltoides posterior trasero',
+  biceps: 'biceps brazo', triceps: 'triceps brazo', antebrazos: 'antebrazos antebrazo agarre', abdominales: 'abdominales abdominal abs panza core oblicuos', trapecio: 'trapecio trapecios cuello',
+};
+const SYN = { outductor: 'abduccion', outductores: 'abduccion', abductores: 'abduccion', abductor: 'abduccion', aductores: 'aduccion', aductor: 'aduccion', culo: 'gluteos', cola: 'gluteos', abs: 'abdominales', panza: 'abdominales', pantorrilla: 'gemelos', pantorrillas: 'gemelos', femoral: 'isquios', femorales: 'isquios', cuadri: 'cuadriceps', jalon: 'jalon', polea: 'polea', mancuernas: 'mancuerna', barras: 'barra' };
+const lev = (a, b) => { if (a === b) return 0; const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 3; let prev = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; };
+const stem = w => w.length > 4 ? w.replace(/(es|s)$/, '') : w;
+const tol = w => w.length >= 8 ? 2 : w.length >= 5 ? 1 : 0;
+const hayOf = x => norm([x.name, ...(FICHAS[x.id]?.aliases || []), ...(x.aliases || []), ...Object.keys(x.muscles || {}).filter(m => x.muscles[m] >= 1).map(m => MUSCLE_WORDS[m] || m)].join(' '));
+// 0 = sin coincidencia, 1 = aproximada, 2 = exacta (prefijo o palabra contenida).
+function matchWord(w, hay, words) {
+  if (hay.includes(w)) return 2;
+  const sw = stem(w), syn = SYN[w] || SYN[sw];
+  if (syn && hay.includes(syn)) return 2;
+  if (sw.length >= 4 && words.some(h => stem(h).startsWith(sw) || sw.startsWith(stem(h)) && stem(h).length >= 5)) return 2;
+  const t = tol(w); if (!t) return 0;
+  return words.some(h => lev(sw, stem(h)) <= t || (h.length > sw.length && lev(sw, h.slice(0, sw.length)) <= t)) ? 1 : 0;
+}
 export function searchExercises(list, q) {
   const n = norm(q); if (!n) return list;
-  const words = n.split(' ');
-  return list.filter(x => { const hay = norm([x.name, ...(FICHAS[x.id]?.aliases || []), ...(x.aliases || [])].join(' ')); return words.every(w => hay.includes(w)); });
+  const qs = n.split(' ').filter(w => w && !['de', 'con', 'en', 'el', 'la', 'a', 'al', 'del', 'y'].includes(w));
+  if (!qs.length) return list;
+  const scored = [];
+  for (const x of list) {
+    const hay = hayOf(x), words = hay.split(' ');
+    let score = 0, ok = true;
+    for (const w of qs) { const m = matchWord(w, hay, words); if (!m) { ok = false; break; } score += m; }
+    if (ok) scored.push({ x, score: score + (norm(x.name).startsWith(qs[0]) ? 1 : 0) });
+  }
+  // Si hay coincidencias exactas, las aproximadas no ensucian la lista.
+  const best = Math.max(0, ...scored.map(r => r.score)), exact = qs.length * 2;
+  return scored.filter(r => best < exact || r.score >= exact).sort((a, b) => b.score - a.score).map(r => r.x);
 }
 // Posibles duplicados al crear: comparten la mayoría de las palabras significativas del nombre (o del alias).
 const STOP = new Set(['de', 'del', 'la', 'el', 'en', 'con', 'a', 'al', 'y', 'los', 'las', 'por']);

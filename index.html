@@ -411,7 +411,7 @@ svg .ax{font-size:10px;fill:var(--mute);font-family:var(--text)}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 .banner{background:var(--surface);color:var(--ink);border-radius:var(--r-btn);padding:var(--s3) var(--s4);margin:var(--s2) 0;display:flex;gap:10px;align-items:center;font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
 .banner .btn{min-height:40px;background:var(--accent);color:var(--accent-ink)}
-.toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));width:max-content;transform:translateX(-50%);background:var(--surface-3);color:var(--ink);box-shadow:0 0 0 1px var(--line-strong);padding:10px 12px 10px 16px;border-radius:var(--r-btn);font-weight:600;z-index:30;opacity:0;transition:opacity var(--t-filter) var(--ease);pointer-events:none;max-width:min(580px,calc(100vw - 28px));display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 8px);bottom:auto;text-align:center;width:max-content;transform:translateX(-50%);background:var(--surface-3);color:var(--ink);box-shadow:0 0 0 1px var(--line-strong);padding:10px 12px 10px 16px;border-radius:var(--r-btn);font-weight:600;z-index:30;opacity:0;transition:opacity 150ms ease;pointer-events:none;max-width:min(580px,calc(100vw - 28px));display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .toast.on{opacity:1;pointer-events:auto}
 .toast.pr{box-shadow:0 0 0 1px var(--line-strong),inset 3px 0 0 var(--accent)}
 .toast>span{flex:1 1 10rem;min-width:0;overflow-wrap:anywhere}
@@ -445,7 +445,7 @@ body:not(.logging) #float{bottom:calc(72px + env(safe-area-inset-bottom))}
 body:not(.logging):has(#cta:not([hidden])) #float{bottom:calc(146px + env(safe-area-inset-bottom))}
 body:has(#sheet:not(:empty)) #float{visibility:hidden}
 body.logging:has(input:focus) #float{display:none}
-body.floating .toast.on{bottom:calc(225px + env(safe-area-inset-bottom))}
+
 body.still *{animation:none!important;transition:none!important}
 @media (prefers-reduced-motion:no-preference){.countdown .ring .t,.countdown #float .t{animation:pulseF 1s ease-in-out infinite}}
 @keyframes pulseF{50%{color:var(--hi);transform:scale(1.03)}}

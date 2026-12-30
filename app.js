@@ -93,7 +93,7 @@ function toast(msg, kind = '', action = null) {
   const t = $('#toast');
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button data-a="${action.a}" data-v="${esc(action.v || '')}">${esc(action.label)}</button>` : ''}`;
   t.className = 'toast on ' + kind; clearTimeout(toast.t);
-  toast.t = setTimeout(() => { t.className = 'toast ' + kind; }, action ? 6000 : kind === 'pr' ? 3200 : 2000);
+  toast.t = setTimeout(() => { t.className = 'toast ' + kind; }, action ? 3500 : kind === 'pr' ? 2000 : 1500);
 }
 const announce = msg => { const a = $('#announce'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 50); };
 
@@ -872,7 +872,9 @@ function controls(c, focus) {
     calfInfo = `<p class="tiny" style="text-align:center;margin:8px 0 0">${eq ? `Equivale a ~${f(eq.e1rmExt)} kg (1RM estimado, pierna extendida) · factor ${String(eq.ratio).replace('.', ',')}${eq.calibrated ? ' calibrado con tus datos' : ' estimado'}` : ''}${ef ? `${eq ? '<br>' : ''}Esfuerzo de gemelos hoy: <b>${ef.pct} %</b> de tu mejor marca` : ''}</p>`;
   }
   const kn = calfV ? `<div class="unitsw" role="group" aria-label="Posición de la rodilla"><button data-a="calfKnee" data-v="flex" aria-pressed="${calfV === 'flex'}">Pierna flexionada</button><button data-a="calfKnee" data-v="ext" aria-pressed="${calfV === 'ext'}">Pierna extendida</button></div>` : '';
-  return `${kn}${sw}<div class="ctl">
+  const sqV = d.exId === 'sentadilla_libre' ? 'libre' : d.exId === 'sentadilla_smith' ? 'smith' : null;
+  const sq = sqV ? `<div class="unitsw" role="group" aria-label="Tipo de sentadilla"><button data-a="squatSw" data-v="libre" aria-pressed="${sqV === 'libre'}">Barra libre</button><button data-a="squatSw" data-v="smith" aria-pressed="${sqV === 'smith'}">Smith</button></div>` : '';
+  return `${sq}${kn}${sw}<div class="ctl">
     <div class="vcard ${focus === 'load' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Total con barra</div>' : ''}<label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
       <div class="pm"><button data-hold="step" data-f="load" data-v="-1" aria-label="Bajar carga">−</button><button data-hold="step" data-f="load" data-v="1" aria-label="Subir carga ${f(stepL)} ${UNIT_LONG[ex.unit]}">+</button></div><div class="hint" data-hint="load">${esc(perSide)}</div></div>
     <div class="vcard ${focus === 'reps' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Repeticiones</div>' : ''}<label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
@@ -1902,6 +1904,16 @@ const A = {
     await emitMany(ids.map(id => ['SET_EDIT', { id, machine: name }]), { silent: true });
     if (UI.draft?.exId === exId) initDraft(UI.draft.slot, exId);
     renderSheet(); render(); toast(`${plural(ids.length, 'serie', 'series')} asignadas a ${name}`);
+  },
+  // 1.0.2: sentadilla libre ↔ Smith. Cada una guarda su historial. Si la nueva no tiene uno propio, se propone
+  // la misma carga en discos: total = carga anterior − barra anterior + barra nueva (barra libre y Smith del gimnasio).
+  squatSw: el => {
+    const d = UI.draft; if (!d) return; const id = el.dataset.v === 'smith' ? 'sentadilla_smith' : 'sentadilla_libre'; if (d.exId === id) return;
+    readDraftInputs(); const g = E.activeGym(ST), barOf = x => x === 'sentadilla_smith' ? (g.smithBar || 0) : (g.bar ?? 20);
+    const fromLoad = +d.load || 0, from = d.exId, hadOwn = ST.sets.some(x => x.exId === id && !x.warmup);
+    initDraft(d.slot, id);
+    if (!hadOwn && fromLoad > 0 && UI.draft) { UI.draft.load = Math.max(barOf(id), fromLoad - barOf(from) + barOf(id)); saveDraft(); }
+    render(); toast(id === 'sentadilla_smith' ? `Smith · barra ${f(barOf(id))} kg` : `Barra libre · ${f(barOf(id))} kg`);
   },
   calfKnee: el => {
     const d = UI.draft; if (!d) return; const id = E.CALF_VARIANTS[el.dataset.v]; if (!id || d.exId === id) return;
