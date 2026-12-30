@@ -16,7 +16,7 @@ const finish = async p => { if (!(await p.locator('button[data-a=endSheet]').isV
 const back = async p => { for (let i = 0; i < 5 && !(await p.locator('nav [data-v=hoy]').isVisible()); i++) for (const s of ['#sheet button[data-a=closeSheet]', '[data-a=tSkip]', 'button.back']) { const l = p.locator(s).first(); if (await l.isVisible().catch(() => false)) { await l.click(); await w(p, 250); break; } } };
 
 const ctx = await b.newContext(dev); const p = await ctx.newPage(); watch(p);
-await p.goto(U); await w(p, 1200); await p.reload(); await w(p, 1200); // service worker con todo precargado
+await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await w(p, 1200); await p.reload(); await w(p, 1200); // service worker con todo precargado
 R.cayoAntes = (await text(p)).match(/Hoy toca (\S+)/)?.[1];
 // 1. Upper de 35 min
 await p.click('[data-a=prepOpen]:not([data-v])'); await w(p);
@@ -124,7 +124,7 @@ await ctx.setOffline(false);
 const orig = await st(p2);
 await p2.click('[data-a=prepClose]'); await w(p2); await p2.click('nav [data-v=ajustes]'); await w(p2); await p2.click('[data-a=ajTab][data-v=datos]'); await w(p2); await p2.click('button[data-a=exportSheet]'); await w(p2);
 const [dl] = await Promise.all([p2.waitForEvent('download'), p2.click('#sheet button[data-a=export][data-v=full]')]); await dl.saveAs(TMP + '/r.json');
-const c2 = await b.newContext(dev); const q = await c2.newPage(); watch(q); await q.goto(U); await w(q, 900);
+const c2 = await b.newContext(dev); const q = await c2.newPage(); watch(q); await q.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await q.goto(U); await w(q, 900);
 await q.click('nav [data-v=ajustes]'); await w(q); await q.click('[data-a=ajTab][data-v=datos]'); await w(q); await q.setInputFiles('input[data-a=importBackup]', TMP + '/r.json'); await w(q, 500); await q.click('#sheet button[data-a=doImport]'); await w(q, 900);
 const rest = await st(q);
 R.restaura = { conteos: JSON.stringify(rest.counts) === JSON.stringify(orig.counts), rutinas: JSON.stringify(rest.templates) === JSON.stringify(orig.templates), planes: JSON.stringify(rest.weekPlans) === JSON.stringify(orig.weekPlans), ejercicios: JSON.stringify(rest.customEx) === JSON.stringify(orig.customEx), notasFicha: JSON.stringify(rest.fichaPrensa) === JSON.stringify(orig.fichaPrensa), counts: rest.counts };

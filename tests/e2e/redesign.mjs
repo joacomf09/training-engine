@@ -9,7 +9,7 @@ const c = await ctxFor(390); const p = await c.newPage();
 p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/accounts\.google|net::ERR/.test(m.text())) errs.push(m.text()); });
 const w = (ms = 300) => p.waitForTimeout(ms);
 const st = () => p.evaluate(async () => { const E = await import('./engine.js'); const evs = await new Promise(res => { const r = indexedDB.open('training-engine', 1); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }); return { st: E.replay(evs), n: E.CATALOG.length, ids: E.CATALOG.map(x => x.id) }; });
-await p.goto(U); await w(900);
+await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await w(900);
 // 01-03 · apertura y navegación entre todas las pantallas
 for (const t of ['semana', 'progreso', 'cuerpo', 'ajustes', 'hoy']) { await p.click(`nav [data-v=${t}]`); await w(250); }
 R.navegacion = await p.locator('#cta button').isVisible();
@@ -79,7 +79,7 @@ R.agregaDesdeBiblioteca = /SENTADILLA GOBLET|Sentadilla goblet/i.test(await p.lo
 const widths = [320, 375, 390, 393, 402, 414, 430, 440, 768, 1024, 1440], over = [];
 for (const W of widths) {
   const cc = await ctxFor(W, W > 1000 ? 900 : 844); const q = await cc.newPage(); q.on('pageerror', e => errs.push(`${W}: ${e.message}`));
-  await q.goto(U); await q.waitForTimeout(700);
+  await q.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await q.goto(U); await q.waitForTimeout(700);
   for (const t of ['hoy', 'semana', 'progreso', 'cuerpo', 'ajustes']) {
     await q.click(`nav [data-v=${t}]`); await q.waitForTimeout(200);
     const o = await q.evaluate(() => { const d = document.documentElement; const wide = [...document.querySelectorAll('#app *')].filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.right > d.clientWidth + 1 || r.left < -1) && !el.closest('.hscroll,.daychips,.toggle'); }).slice(0, 2).map(el => el.className || el.tagName); return { sw: d.scrollWidth > d.clientWidth + 1, wide }; });

@@ -9,7 +9,7 @@ const errs = [];
 async function phone(seed) {
   const c = await b.newContext({ viewport: { width: W, height: 844 }, deviceScaleFactor: 2, isMobile: W < 700, hasTouch: true, serviceWorkers: 'block' });
   const p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
-  await p.goto(U); await p.waitForTimeout(800);
+  await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await p.waitForTimeout(800);
   if (seed) {
     await p.evaluate(async () => {
       const E = await import('./engine.js');

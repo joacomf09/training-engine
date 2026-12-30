@@ -26,7 +26,7 @@ const openAll = p => p.evaluate(() => document.querySelectorAll('details').forEa
 
 // ---------- teléfono A ----------
 const A = await b.newContext(dev); const p = await A.newPage(); watch(p);
-await p.goto(U); await w(p, 1200);
+await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await w(p, 1200);
 // Simula un usuario de 0.6.0: preferencias y un descanso por ejercicio solo en localStorage.
 await p.evaluate(() => localStorage.setItem('te.forza', JSON.stringify({ name: 'Usuario Prueba', silent: true, guideSeen: true, rests: { prensa: 200 } })));
 await p.reload(); await w(p, 1500); // service worker activo y migración
@@ -94,7 +94,7 @@ await dl.saveAs(TMP + '/respaldo.json'); R.respaldoKB = Math.round(fs.statSync(T
 
 // ---------- teléfono B, vacío: restaurar ----------
 const B = await b.newContext(dev); const q = await B.newPage(); watch(q);
-await q.goto(U); await w(q, 1000);
+await q.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await q.goto(U); await w(q, 1000);
 const importar = async file => { await nav(q,'ajustes'); await w(q); await q.click('[data-a=ajTab][data-v=datos]'); await w(q); await q.setInputFiles('input[data-a=importBackup]', file); await w(q, 500); };
 await importar(TMP + '/respaldo.json'); await q.click('#sheet button[data-a=doImport]'); await w(q, 900);
 const rest = await state(q);

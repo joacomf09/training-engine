@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -165,6 +165,69 @@ async function enterAccount(userId) {
 }
 function hideNow() { const a = $('#app'); if (a) a.innerHTML = ''; ST = E.replay([]); EVENTS = []; }
 function hideAndReload() { hideNow(); location.reload(); }
+// Guía local. No crea sesiones ni escribe eventos de entrenamiento.
+function showTour() {
+  if (!window.HTMLDialogElement?.prototype.showModal || document.querySelector('#tour')) return;
+  const steps = [
+    ['Hoy', 'Tu entrenamiento de hoy', 'Bajá para ver qué músculos entrenaste últimamente. En «Ejercicios de hoy» vas a encontrar las series y el rango de repeticiones de cada ejercicio.', 'M4 5h10M4 10h7M4 15h6M18 8v12m-4-4 4 4 4-4'],
+    ['Hoy · Editar sesión', 'Ajustá tu rutina', 'Tocá «Editar sesión» para ajustar el plan. Cuando estés listo, usá «Empezar entrenamiento» al pie de Hoy y elegí un ejercicio.', 'M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M8 4v4m8 2v4m-8 2v4'],
+    ['Ejercicio · Última vez', 'Compará tus series', 'Al abrir un ejercicio que ya hiciste, «Última vez» te muestra el peso y las repeticiones que registraste. Si es tu primera vez, elegí una carga cómoda.', 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2'],
+    ['Ejercicio · Más opciones', '¿Máquina ocupada?', 'Antes de guardar la primera serie, bajá hasta «Más opciones» y tocá «Sustituir ejercicio» para elegir una alternativa.', 'M3 7h17l-4-4M21 17H4l4 4'],
+    ['Ejercicio · Guardar serie', 'Registrá y descansá', 'Anotá peso y repeticiones. El RIR es opcional. Tocá «Guardar serie» para iniciar el descanso. Si ya estás listo, tocá «Terminar descanso» debajo del reloj.', 'M10 2h4m-2 0v3m6 2 2-2M12 9v5l3 1M20 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0'],
+    ['Sesión · Resumen', 'Cerrá tu entrenamiento', 'Volvé a la lista y tocá «Terminar sesión». Confirmá y revisá el resumen. Si te faltó una serie, podés reabrir la sesión desde ahí.', 'M4 12l5 5L20 6']
+  ];
+  const box = document.createElement('dialog');
+  box.id = 'tour';
+  box.setAttribute('aria-labelledby', 'tourTitle');
+  box.setAttribute('aria-describedby', 'tourBody');
+  document.body.append(box);
+  const ua = navigator.userAgent;
+  const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const samsung = /SamsungBrowser/i.test(ua);
+  const mobile = ios || samsung || /Android/i.test(ua);
+  const glyph = path => svgI('<path d="' + path + '"/>');
+  const add = glyph('M4 4h16v16H4zM8 12h8m-4-4v8');
+  const share = glyph('M8 9H4v12h16V9h-4M12 15V2M7 7l5-5 5 5');
+  const menu = samsung ? glyph('M4 6h16M4 12h16M4 18h16') :
+    svgI([5,12,19].map(n => '<circle fill="currentColor" cx="' + (ios?n:12) + '" cy="' + (ios?12:n) + '" r=".7"/>').join(''));
+  const install = ios ? [
+    [menu + share, 'En Safari, tocá «Más» y después «Compartir». Si ya ves Compartir, tocalo directamente.'],
+    [add, 'Elegí «Añadir a pantalla de inicio». Activá «Abrir como app web» si aparece y tocá «Añadir».']
+  ] : samsung ? [
+    [menu, 'En Samsung Internet, abrí el menú y tocá «Añadir página a».'],
+    [add, 'Elegí «Pantalla de inicio» y confirmá con «Añadir».']
+  ] : [
+    [menu, 'En Chrome, tocá los tres puntos de arriba a la derecha.'],
+    [add, 'Elegí «Añadir a pantalla de inicio» y después «Instalar» o «Crear acceso directo». Confirmá.']
+  ];
+  let i = 0;
+  function draw() {
+    const end = i === steps.length;
+    const [label,title,body,path] = steps[i] || ['Pantalla de inicio','Instalá FORZA'];
+    const content = end ? install.map(([icon,copy]) => '<div class="tourRow"><span>'+icon+'</span>'+copy+'</div>').join('') +
+      '<p class="tiny">Usá el ícono desde el primer día. La app puede guardar datos por separado. ¿Ya entrenaste? Hacé una copia en Ajustes.</p>' :
+      '<p>'+body+'</p>';
+    box.innerHTML = '<div class="row between"><b class="tiny">'+(end?'Instalación opcional':'Guía · '+(i+1)+' de '+steps.length)+'</b><button class="textbtn" data-tour="exit">'+(end?'Ahora no':'Omitir')+'</button></div>'+
+      (end?'':'<div class="tourProgress"><i style="width:'+100*(i+1)/steps.length+'%"></i></div><div class="tourIcon">'+glyph(path)+'</div>')+
+      '<div class="kicker">'+label+'</div><h2 id="tourTitle" tabindex="-1">'+title+'</h2><div id="tourBody">'+content+'</div>'+
+      '<div class="row">'+(i?'<button class="btn" data-tour="prev">Atrás</button>':'')+'<button class="btn primary" style="flex:1" data-tour="next">'+(end?'Entendido':i===steps.length-1?'Terminar':'Siguiente')+'</button></div>';
+    box.scrollTop = 0;
+    if (box.open) box.querySelector('h2').focus({preventScroll:true});
+  }
+  box.onclose = () => { LS.set('welcomed', true); box.remove(); };
+  box.onclick = e => {
+    const action = e.target.closest('[data-tour]')?.dataset.tour;
+    if (!action) return;
+    if (action === 'prev') i--;
+    else if (action === 'exit' || ++i > steps.length || (i === steps.length && (!mobile || installed))) return box.close();
+    draw();
+  };
+  draw();
+  box.showModal();
+  box.querySelector('h2').focus({preventScroll:true});
+}
+
 async function boot() {
   // Vuelta del inicio con Google (PKCE). Sale de la dirección siempre, sea válida o no.
   if (CLOUD.configured && (new URLSearchParams(location.search).has('code') || location.hash.includes('access_token='))) {
@@ -179,6 +242,7 @@ async function boot() {
   window.addEventListener('storage', e => { if ((e.key === PROFILE_KEY && readProfile() !== PROFILE) || (e.key === GUEST_KEY && !PROFILE && guestGen() !== bootGuest)) hideAndReload(); });
   try { db = await openDB(); } catch (e) { $('#app').innerHTML = `<div class="card">No se pudo abrir el almacenamiento del teléfono: ${esc(e.message)}</div>`; return; }
   EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
+  const firstVisit = !EVENTS.length;
   if (!EVENTS.length) await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
   ST = E.replay(EVENTS);
   await migratePrefs();
@@ -197,6 +261,7 @@ async function boot() {
       else { UI.draft={ ...d, setId: 'T' + uid() }; saveDraft(); } UI.slot = d.slot; UI.screen = 'log'; }
   }
   render(); checkUpdate();
+  if (!open && !PROFILE && !LS.get("welcomed") && firstVisit) showTour();
   if (PROFILE && LS.get('migrate')) { UI.tab = 'ajustes'; UI.ajustes = 'datos'; render(); openSheet('migrate', LS.get('migrate')); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); keepAwake(); tick(); if (UI.tab === 'hoy' && !UI.screen) render(); } });
   setInterval(tick, 250);
@@ -1531,6 +1596,7 @@ function vAjustes() {
   if (!g) {
     const cov = L.fichaCoverage(ST, E.allExercises(ST).filter(x => !x.archived));
     return `<h1>Ajustes</h1><div class="list" style="margin-top:var(--s3)">${GROUPS.map(([k, l, d]) => `<button class="item" data-a="ajTab" data-v="${k}" style="min-height:64px"><div class="grow"><div class="name">${l}</div><div class="tiny">${esc(d)}</div></div>${ICON.chev}</button>`).join('')}</div>
+      <button class="item" data-a="tour">Guía de uso ${ICON.chev}</button>
       ${sectionHead('Acerca de FORZA')}<div class="rows"><div><span class="sub">Versión</span><span class="num">${APP_VERSION}</span></div><div><span class="sub">Ejercicios</span><span class="num">${cov.total}</span></div><div><span class="sub">Fichas revisadas por Cayo</span><span class="num">${cov.revisadas} de ${cov.conFicha}</span></div><div><span class="sub">Datos</span><span>Guardados en este teléfono</span></div></div>`;
   }
   let h = `<div class="top"><button class="back" data-a="ajTab" data-v="">${ICON.back}Ajustes</button></div><h1>${esc((GROUPS.find(x => x[0] === g) || [, 'Ajustes'])[1])}</h1>`;
@@ -1732,6 +1798,7 @@ function finishCard(id){
 }
 
 const A = {
+  tour: () => showTour(),
   guideSeen:async()=>{await savePref({guideSeen:true});render();},
   calendarDay: el=>{UI.calendarDate=el.dataset.v;render();},
   monthStep: el=>{const first=(UI.month||today()).slice(0,7)+'-01';UI.month=E.addDays(first,+el.dataset.v>0?32:-1);UI.calendarDate=null;render();},
@@ -2343,5 +2410,6 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && UI.sheet) closeSheet();
 });
 document.addEventListener('focusin', e => { if (e.target.matches('#app input[data-f], #app [data-side]')) e.target.select?.(); });
+
 
 boot();

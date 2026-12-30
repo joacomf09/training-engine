@@ -462,6 +462,16 @@ body.still *{animation:none!important;transition:none!important}
 @media(max-width:380px){#float{gap:4px;padding:7px}#float button{min-width:44px}.month{gap:0}.quick{grid-template-columns:1fr}.quick button:nth-child(odd){border-right:0;padding-right:0}.quick button:nth-child(even){padding-left:0}}
 @media(max-width:360px){.ranges{display:flex;flex-wrap:wrap}.ranges button{flex:1 0 29%}.brand{font-size:1.05rem}.grid2:has(.field){grid-template-columns:1fr}.musclegrid{grid-template-columns:1fr}.musclegrid button:nth-child(odd){border-right:0;padding-right:0}.musclegrid button:nth-child(even){padding-left:0}}
 @media(min-width:768px){#app{padding-top:calc(var(--s8) + env(safe-area-inset-top))}h1{font-size:2.5rem}}
+#tour{box-sizing:border-box;width:min(420px,92vw);max-height:85vh;max-height:85dvh;margin:auto;background:var(--surface);color:var(--ink);border:0;border-radius:16px;padding:16px 20px 20px;overscroll-behavior:contain}
+#tour::backdrop{background:rgb(0 0 0 / .68)}
+#tour svg{width:24px;height:24px}
+#tour .tourIcon svg{width:44px;height:44px;margin:24px 0 16px}
+#tourTitle{margin:8px 0;outline:none}
+#tourBody{line-height:1.5;margin:12px 0 22px}
+.tourRow{display:flex;gap:12px;margin:16px 0}
+.tourRow span{flex:0 0 24px;display:grid;align-content:start;gap:6px}
+.tourProgress{height:3px;background:var(--surface-3)}
+.tourProgress i{display:block;height:100%;background:var(--accent)}
 </style>
 </head>
 <body>
