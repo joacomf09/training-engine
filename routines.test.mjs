@@ -87,7 +87,13 @@ assert.ok(R.generateWorkout(E.replay(ce.slice(0, 2)), 'pull', { equip: ['barra']
 assert.equal(E.CATALOG.filter(x => !L.FICHAS[x.id]).length, 0, 'todas las fichas');
 for (const [id, f] of Object.entries(L.FICHAS)) { assert.ok(f.desc && f.setup && f.steps.length >= 2 && f.errors.length >= 1 && f.tips.length >= 1, id); for (const a of f.alt) assert.ok(E.CATALOG.some(x => x.id === a), id + '→' + a); }
 const all = E.allExercises(st0);
-assert.deepEqual(L.searchExercises(all, 'lat pulldown').map(x => x.id), ['jalon']);
+assert.equal(L.searchExercises(all, 'lat pulldown')[0].id, 'jalon', 'lat pulldown → jalón primero');
+// 1.0.2: palabras clave y búsqueda tolerante para todos los ejercicios
+assert.equal(L.searchExercises(all, 'outductores')[0].id, 'abduccion', 'outductores → abducción');
+assert.ok(L.searchExercises(all, 'sentadila').some(x => x.id === 'sentadilla_libre'), 'un error de tipeo');
+assert.ok(L.searchExercises(all, 'pantorilla').some(x => x.id === 'gemelos'), 'pantorrilla mal escrita');
+assert.ok(L.searchExercises(all, 'culo').some(x => x.id === 'hip_thrust'), 'por músculo coloquial');
+assert.equal(L.searchExercises(all, 'zzqx').length, 0, 'sin inventar resultados');
 assert.ok(L.searchExercises(all, 'press inclinado').length >= 2);
 assert.ok(L.similarExercises(all, 'Prensa 45').some(x => x.id === 'prensa'), 'detecta duplicado');
 assert.equal(L.similarExercises(all, 'Hiperextensión inversa reverse').length, 0);

@@ -187,10 +187,52 @@ ok('plan del día: repite los accesorios de la última vez', () => {
   seq = 0;
   const st = E.replay([]);
   const p1 = E.planDay(st, 'd2', '2027-01-12');
-  const altered = p1.items.filter(x => !x.anchor).reverse();
+  const altered = p1.items.filter(x => !x.anchor && !x.abs).reverse();
   const st2 = E.replay([ev('SESSION_START', { id: 'q', date: '2027-01-12', dayId: 'd2', plan: [...p1.items.filter(x => x.anchor), ...altered] })]);
   const p2 = E.planDay(st2, 'd2', '2027-01-19');
-  assert.deepEqual(p2.items.filter(x => !x.anchor).map(x => x.ex), altered.map(x => x.ex).filter(id => p2.items.some(y => y.ex === id)));
+  assert.deepEqual(p2.items.filter(x => !x.anchor && !x.abs).map(x => x.ex), altered.map(x => x.ex).filter(id => p2.items.some(y => y.ex === id)));
+});
+
+ok('abdominales: 1–2 propuestos si están recuperados; ninguno si se entrenaron ayer; rotan', () => {
+  seq = 0;
+  const p = E.planDay(E.replay([]), 'd2', '2027-01-12');
+  const abs = p.items.filter(x => x.abs);
+  assert.ok(abs.length >= 1 && abs.length <= 2, 'propone 1 o 2');
+  const ayer = E.replay([set('a', '2027-01-11', 'crunch_polea', 20, 15, 1), set('a', '2027-01-11', 'crunch_polea', 20, 15, 1), set('a', '2027-01-11', 'crunch_polea', 20, 15, 1), set('a', '2027-01-11', 'colgado_piernas', 0, 12, 1), set('a', '2027-01-11', 'colgado_piernas', 0, 12, 1), set('a', '2027-01-11', 'colgado_piernas', 0, 12, 1)]);
+  assert.equal(E.planDay(ayer, 'd2', '2027-01-12').items.filter(x => x.abs).length, 0, 'sin recuperar: nada');
+  const luego = E.planDay(ayer, 'd2', '2027-01-15').items.filter(x => x.abs).map(x => x.ex);
+  assert.ok(luego.length >= 1 && !luego.includes('crunch_polea'), 'recuperados: rota a otros ejercicios');
+});
+
+ok('gemelos: equivalencia flexionada/extendida y esfuerzo de la sesión', () => {
+  seq = 0;
+  const st0 = E.replay([set('a', '2027-01-10', 'gemelos', 100, 10, 0)]);
+  assert.equal(E.calfRatio(st0).calibrated, false, 'sin datos de ambas: factor estimado');
+  const eq = E.calfEquivalent(st0, 'gemelos_sentado', 70, 10, 0);
+  assert.ok(Math.abs(eq.e1rmExt - 133.3) < 0.2, 'flexionada 70 kg ≈ extendida 100 kg con 0,70');
+  const st = E.replay([set('a', '2027-01-10', 'gemelos', 100, 10, 0), set('b', '2027-01-12', 'gemelos_sentado', 60, 10, 0)]);
+  assert.equal(E.calfRatio(st).calibrated, true); assert.equal(E.calfRatio(st).ratio, 0.6);
+  assert.equal(E.calfEffort(st, 'b').pct, 100, 'con factor calibrado, igualar la marca = 100 %');
+});
+
+ok('cierre de sesión con hora indicada (cierre automático)', () => {
+  seq = 0;
+  const st = E.replay([ev('SESSION_START', { id: 'x', date: '2027-01-12', dayId: 'd1' }, '2027-01-12T10:00:00.000Z'), ev('SESSION_END', { id: 'x', at: '2027-01-12T12:00:00.000Z' }, '2027-01-12T15:00:00.000Z')]);
+  assert.equal(st.sessions.x.end, '2027-01-12T12:00:00.000Z');
+});
+
+ok('hip thrust en todos los días de pierna', () => {
+  seq = 0;
+  for (const d of ['d1', 'd4']) assert.ok(E.planDay(E.replay([]), d, '2027-01-12').items.some(x => x.ex === 'hip_thrust'), d);
+  assert.ok(!E.planDay(E.replay([]), 'd3', '2027-01-12').items.some(x => x.ex === 'hip_thrust'), 'no en pecho');
+});
+
+ok('peso muerto y rumano no van el mismo día', () => {
+  seq = 0;
+  for (const d of ['d1', 'd2', 'd3', 'd4', 'd5', 'd6']) {
+    const p = E.planDay(E.replay([]), d, '2027-01-12');
+    assert.ok(p.items.filter(x => E.HINGE.has(x.ex)).length <= 1, d);
+  }
 });
 
 ok('rotación: el día siguiente al último hecho', () => {

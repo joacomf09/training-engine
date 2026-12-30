@@ -190,7 +190,13 @@ const CATALOG_BY_ID = Object.fromEntries(CATALOG.map(e => [e.id, e]));
 
 export function exInfo(state, exId) {
   const base = CATALOG_BY_ID[exId] || state?.customEx?.[exId] || { id: exId, name: exId, muscles: {}, unit: 'kg', inc: 2.5, kind: 'iso' };
-  return { ...base, ...(state?.exPrefs?.[exId] || {}) };
+  const pref = state?.exPrefs?.[exId] || {};
+  const out = { ...base, ...pref };
+  // 1.0.2: unidad por gimnasio (p. ej. mancuernas en libras en un gimnasio y en kilos en otro). Gana sobre la unidad general.
+  const gu = pref.unitGym?.[state?.settings?.activeGym];
+  if (gu === 'kg' || gu === 'lb') out.unit = gu;
+  if (out.unit === 'lb' && out.equip === 'mancuerna' && pref.inc == null) out.inc = 5;
+  return out;
 }
 export function allExercises(state) {
   return [...CATALOG, ...Object.values(state?.customEx || {})].map(e => exInfo(state, e.id));
@@ -200,6 +206,9 @@ export function allExercises(state) {
 // cayo = en cuántas de las 19 rutinas aparece el ejercicio. Rangos y drops: los de sus versiones más recientes.
 // focus = series fraccionales objetivo por sesión (propuesta de la especificación: reparte más espalda,
 // isquios y cuádriceps, menos brazos y antebrazos que la rutina de agosto 2026; hablarlo con Cayo).
+// 1.0.2: variantes de bisagra de cadera (peso muerto y rumano). El plan automático no pone dos el mismo día.
+export const HINGE = new Set(['peso_muerto', 'peso_muerto_sumo', 'peso_muerto_manc', 'rdl', 'rdl_bstance']);
+const ABS_ROTATION = ['crunch_polea', 'colgado_piernas', 'plank', 'crunch_maquina', 'oblicuos_polea', 'rodillo', 'dead_bug', 'plank_lateral'];
 const I = (ex, sets, lo, hi, cayo, extra = {}) => ({ ex, sets, lo, hi, rir: extra.drop ? 0 : 1, cayo, ...extra });
 export const REFERENCE = {
   name: 'Referencia Cayo (19 rutinas, 2023–2026)',
@@ -473,6 +482,12 @@ export function planDay(state, dayId, date) {
   if (calves && !items.some(it=>it.ex==='gemelos')) {
     push(calves, mi.deload ? Math.max(1,Math.ceil(calves.sets/2)) : calves.sets, { baseSets: calves.sets });
   }
+  // 1.0.2: hip thrust en todos los días de pierna (énfasis en glúteos de Joaquín), aunque el día no lo traiga fijo.
+  const legDay = ['cuadriceps', 'isquios', 'gluteos'].some(m => (day.focus[m] || 0) > 0) || !!calves;
+  if (legDay && !items.some(it => it.ex === 'hip_thrust') && !unavailable.has('hip_thrust')) {
+    const ht = day.pool.find(it => it.ex === 'hip_thrust') || I('hip_thrust', 3, 8, 10, 0);
+    push(ht, mi.deload ? 2 : ht.sets, { anchor: true, baseSets: ht.sets });
+  }
   const lastSess = Object.values(state.sessions).filter(s => s.dayId === dayId && s.plan && s.date < date).sort((a, b) => cmp(b.start, a.start))[0];
   const prevIds = (lastSess?.plan || []).filter(p => !p.anchor).map(p => p.ex);
   const pool = [...day.pool].sort((a, b) => {
@@ -483,12 +498,30 @@ export function planDay(state, dayId, date) {
   for (const it of pool) {
     if (items.length >= REFERENCE.maxExercises || total >= REFERENCE.maxSets) break;
     if (unavailable.has(it.ex) || items.some(x => x.ex === it.ex)) continue;
+    if (HINGE.has(it.ex) && items.some(x => HINGE.has(x.ex))) continue; // peso muerto y rumano: uno solo por día
     const n = Math.max(0, ...prim(it.ex).map(need));
     if (n < (mi.deload ? 1 : 2)) continue;
     let sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
     if (mi.deload) sets = Math.max(1, Math.min(sets, Math.ceil(it.sets / 2)));
     if (time + minutes(it, sets) > budget) { sets = Math.floor((budget - time) / (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5)); if (sets < 2) continue; }
     push(it, sets, { baseSets: mi.deload ? it.sets : sets });
+  }
+  // Abdominales: si están recuperados y la semana no llegó al rango, se proponen 1–2 ejercicios al final del día.
+  // Rotan respecto de la última vez que se entrenaron. No cuentan contra el tope de ejercicios del día.
+  if (!items.some(it => prim(it.ex).includes('abdominales'))) {
+    const refNow = date === ymd(new Date()) ? new Date() : new Date(parseYmd(date).getTime() + 12 * 36e5);
+    const rec = recoveryMap(before, refNow).abdominales ?? 100;
+    const absDone = done.abdominales || 0;
+    if (rec >= 90 && absDone < (S.rangeHigh || 20) / 2) {
+      const lastAbs = [...before.sets].reverse().find(x => (exInfo(state, x.exId).muscles.abdominales || 0) >= 1);
+      const lastIds = new Set(lastAbs ? before.sets.filter(x => x.date === lastAbs.date && (exInfo(state, x.exId).muscles.abdominales || 0) >= 1).map(x => x.exId) : []);
+      const opts = ABS_ROTATION.filter(id => !unavailable.has(id) && state.catalog?.[id] !== null).sort((x, y) => (lastIds.has(x) ? 1 : 0) - (lastIds.has(y) ? 1 : 0));
+      const want = absDone < 4 && budget - time >= 12 ? 2 : 1;
+      for (const id of opts.slice(0, want)) {
+        const it = I(id, 3, 12, 15, 0, { abs: true });
+        push(it, mi.deload ? 2 : 3, { baseSets: 3 });
+      }
+    }
   }
   for (const it of items) it.why = prim(it.ex).map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana${adjs[m] ? ` · ajuste ${adjs[m] > 0 ? '+' : ''}${adjs[m]} por sensaciones` : ''}`).join(' · ');
   return { day, items, target, done, total, minutes: Math.round(time), meso: mi, gym };
@@ -538,7 +571,7 @@ export function replay(events) {
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
       case 'PHOTO': st.photos.push({ ...p, ts: ev.ts }); break;
-      case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
+      case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = p.at && p.at > se.start && p.at < ev.ts ? p.at : ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
       case 'SESSION_PAUSE': { const se = st.sessions[p.id]; if (se && !se.end) { se.pauses = se.pauses || []; const lp = se.pauses.at(-1); if (!lp || lp.to) se.pauses.push({ from: ev.ts, to: null }); } break; }
       case 'SESSION_RESUME': { const se = st.sessions[p.id]; const lp = se?.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; break; }
       case 'SET': {
@@ -1009,4 +1042,33 @@ Analizá progresión por ejercicio, volumen semanal por músculo y estancamiento
   const swims = ['fecha,minutos,esfuerzo,metros', ...state.swims.map(x => [x.date, x.minutes, x.rpe, x.meters ?? ''].join(','))];
   const body = ['fecha,peso,musculo_esqueletico,grasa,estandar', ...state.bodies.map(b => [b.date, b.weight ?? '', b.smm ?? '', b.fat ?? '', b.standard ? 1 : 0].join(','))];
   return `${head}\n\n## Series\n${rows.join('\n')}\n\n## Natación\n${swims.join('\n')}\n\n## InBody\n${body.join('\n')}\n`;
+}
+
+// ---------- 1.0.2 · gemelos: rodilla flexionada (sentado, sóleo) vs extendida (de pie, gastrocnemio) ----------
+// No hay una constante publicada para convertir cargas entre máquinas: el factor se calibra con los datos de la persona
+// (mejor e1RM flexionada / mejor e1RM extendida). Sin datos de ambas, se usa 0,70 como estimación inicial (con la rodilla
+// a 90° el gastrocnemio aporta poco y el par de flexión plantar cae). Siempre se informa como estimación.
+export const CALF_VARIANTS = { flex: 'gemelos_sentado', ext: 'gemelos' };
+export const CALF_DEFAULT_RATIO = 0.7;
+const bestE1 = (state, exId) => Math.max(0, ...state.sets.filter(x => x.exId === exId && !x.warmup).map(x => e1rm(+x.load, x.reps, x.rir)?.value || 0));
+export function calfRatio(state) {
+  const f = bestE1(state, CALF_VARIANTS.flex), e = bestE1(state, CALF_VARIANTS.ext);
+  return f > 0 && e > 0 ? { ratio: Math.round(f / e * 100) / 100, calibrated: true } : { ratio: CALF_DEFAULT_RATIO, calibrated: false };
+}
+// Carga en "equivalente extendido" (para comparar ambas variantes en una sola escala).
+export function calfEquivalent(state, exId, load, reps, rir) {
+  const v = e1rm(+load, reps, rir)?.value; if (!v) return null;
+  const { ratio, calibrated } = calfRatio(state);
+  return { e1rmExt: Math.round((exId === CALF_VARIANTS.flex ? v / ratio : v) * 10) / 10, ratio, calibrated };
+}
+// Esfuerzo de gemelos en una sesión: promedio de las 3 mejores series del día respecto de la mejor marca histórica
+// (ambas en equivalente extendido). 100 % = igualó su mejor marca.
+export function calfEffort(state, sessionId) {
+  const ids = new Set(Object.values(CALF_VARIANTS));
+  const eq = x => calfEquivalent(state, x.exId, x.load, x.reps, x.rir)?.e1rmExt || 0;
+  const all = state.sets.filter(x => ids.has(x.exId) && !x.warmup);
+  const today = all.filter(x => x.sessionId === sessionId).map(eq).sort((a, b) => b - a).slice(0, 3);
+  const best = Math.max(0, ...all.map(eq));
+  if (!today.length || !best) return null;
+  return { pct: Math.round(today.reduce((a, b) => a + b, 0) / today.length / best * 100), sets: today.length };
 }
