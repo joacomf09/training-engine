@@ -186,6 +186,8 @@ async function boot() {
   try { navigator.storage?.persist?.(); } catch {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // Recuperar sesión, temporizador y borrador al reabrir.
+  await autoCloseSession();
+  setInterval(autoCloseSession, 30000);
   const open = E.openSession(ST);
   restoreTimer();
   if (open && !open.stale) {
@@ -658,7 +660,8 @@ function initDraft(slot, exId) {
   // P-19: la carga propuesta es la REAL de la última vez, serie por serie (1.ª con 1.ª, 2.ª con 2.ª…).
   // Si hoy hay más series que entonces, sigue la última serie de hoy. La sugerencia es aparte.
   const prev = lastActualsFor(open, exId), ref = prev?.sets[mine.length];
-  UI.draft = ref && !(it.warm && !lastSet)
+  // 1.0.2: dentro de la sesión nunca se propone menos que la última serie de hoy.
+  UI.draft = ref && !(it.warm && !lastSet) && !(lastSet && +ref.load < +lastSet.load)
     ? { load: ref.load, reps: ref.reps, rir: null, fromPrev: { date: prev.date, n: mine.length + 1 } }
     : lastSet
     ? { load: +lastSet.load || 0, reps: lastSet.reps, rir: null }
@@ -861,11 +864,19 @@ function controls(c, focus) {
   const perSide = b && b.side === '' ? '' : ex.unit === 'lb' ? (ex.equip === 'mancuerna' ? 'por mancuerna' : 'por lado') : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
   const stepL = Math.abs(E.stepLoad(ST, d.exId, d.load || 0, 1) - (d.load || 0));
   const sw = (ex.unit === 'kg' || ex.unit === 'lb') ? `<div class="unitsw" role="group" aria-label="Unidad de peso"><button data-a="unitSw" data-v="kg" aria-pressed="${ex.unit === 'kg'}">kg</button><button data-a="unitSw" data-v="lb" aria-pressed="${ex.unit === 'lb'}">lb</button></div>` : '';
-  return `${sw}<div class="ctl">
+  const calfV = d.exId === E.CALF_VARIANTS.flex ? 'flex' : d.exId === E.CALF_VARIANTS.ext ? 'ext' : null;
+  let calfInfo = '';
+  if (calfV) {
+    const eq = d.load > 0 && d.reps > 0 ? E.calfEquivalent(ST, d.exId, d.load, d.reps, d.rir) : null;
+    const ef = E.calfEffort(ST, d.sessionId);
+    calfInfo = `<p class="tiny" style="text-align:center;margin:8px 0 0">${eq ? `Equivale a ~${f(eq.e1rmExt)} kg (1RM estimado, pierna extendida) · factor ${String(eq.ratio).replace('.', ',')}${eq.calibrated ? ' calibrado con tus datos' : ' estimado'}` : ''}${ef ? `${eq ? '<br>' : ''}Esfuerzo de gemelos hoy: <b>${ef.pct} %</b> de tu mejor marca` : ''}</p>`;
+  }
+  const kn = calfV ? `<div class="unitsw" role="group" aria-label="Posición de la rodilla"><button data-a="calfKnee" data-v="flex" aria-pressed="${calfV === 'flex'}">Pierna flexionada</button><button data-a="calfKnee" data-v="ext" aria-pressed="${calfV === 'ext'}">Pierna extendida</button></div>` : '';
+  return `${kn}${sw}<div class="ctl">
     <div class="vcard ${focus === 'load' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Total con barra</div>' : ''}<label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
       <div class="pm"><button data-hold="step" data-f="load" data-v="-1" aria-label="Bajar carga">−</button><button data-hold="step" data-f="load" data-v="1" aria-label="Subir carga ${f(stepL)} ${UNIT_LONG[ex.unit]}">+</button></div><div class="hint" data-hint="load">${esc(perSide)}</div></div>
     <div class="vcard ${focus === 'reps' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Repeticiones</div>' : ''}<label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
-      <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>${barPanel(b)}`;
+      <div class="pm"><button data-hold="step" data-f="reps" data-v="-1" aria-label="Una repetición menos">−</button><button data-hold="step" data-f="reps" data-v="1" aria-label="Una repetición más">+</button></div><div class="hint"></div></div></div>${calfInfo}${barPanel(b)}`;
 }
 function setsTable(c, showDraft = true) {
   const { done, d, ex } = c;
@@ -884,6 +895,22 @@ function restPanel(c) {
     ${controls(c, null)}${calfControls(c)}
     ${last ? `<p class="sub">Última serie <span class="num" style="color:var(--ink);margin:0 8px">${f(last.load)} ${esc(UNIT[ex.unit])} × ${last.reps}</span>${last.rir != null ? `RIR ${last.rir === 4 ? '4+' : last.rir}` : ''}</p>` : ''}
     </section>`;
+}
+// 1.0.2: una sesión se cierra sola a las 2 h de empezar si no se cerró a mano.
+// El cierre queda con la hora real de las 2 h (o la de la última serie, si hubo series después).
+const AUTO_CLOSE_MS = 2 * 36e5;
+async function autoCloseSession() {
+  const o = Object.values(ST.sessions || {}).filter(s => !s.end).sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+  if (!o || UI.ending || Date.now() - new Date(o.start) < AUTO_CLOSE_MS) return;
+  const lastTs = E.sessionSets(ST, o.id).map(s => s.ts).filter(Boolean).sort().at(-1);
+  const twoH = new Date(new Date(o.start).getTime() + AUTO_CLOSE_MS).toISOString();
+  const at = lastTs && lastTs > twoH ? lastTs : twoH;
+  UI.ending = true;
+  try { await emit('SESSION_END', { id: o.id, note: 'Cerrada automáticamente a las 2 h', at }, { silent: true }); } catch { return; } finally { UI.ending = false; }
+  stopTimer(); UI.draft = null; UI.hoyDay = null; if (UI.screen) UI.screen = null;
+  for (const k of ['draft', 'drafts', 'draftSlots']) LS.set(k, null);
+  if (lock) { lock.release().catch(() => {}); lock = null; }
+  render(); toast('Sesión cerrada automáticamente: pasaron 2 h desde que empezó');
 }
 function readDraftInputs() {
   const d = UI.draft; if (!d) return;
@@ -1876,6 +1903,10 @@ const A = {
     if (UI.draft?.exId === exId) initDraft(UI.draft.slot, exId);
     renderSheet(); render(); toast(`${plural(ids.length, 'serie', 'series')} asignadas a ${name}`);
   },
+  calfKnee: el => {
+    const d = UI.draft; if (!d) return; const id = E.CALF_VARIANTS[el.dataset.v]; if (!id || d.exId === id) return;
+    readDraftInputs(); initDraft(d.slot, id); render();
+  },
   unitSw: async el => {
     const { slot, exId } = UI.draft || {}; if (!exId) return;
     const u = el.dataset.v, gym = ST.settings.activeGym; if (E.exInfo(ST, exId).unit === u) return;
@@ -1952,7 +1983,7 @@ const A = {
       try { await emitMany([...evs, ['SESSION_END', { id: o.id, note }]],{silent:true}); }
       catch { return toast('No se pudo cerrar la sesión. Tus series se conservan.'); }
       finally { UI.ending=false; }
-      closeSheet(); stopTimer(); UI.draft=null; UI.screen=null;
+      closeSheet(); stopTimer(); UI.draft=null; UI.screen=null; UI.hoyDay=null;
       for(const k of ['draft','drafts','draftSlots']) LS.set(k,null);
       render();
       openSheet('finished',{id:o.id});

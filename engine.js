@@ -562,7 +562,7 @@ export function replay(events) {
       case 'FEEDBACK': st.feedback.push({ ...p, ts: ev.ts }); break;
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
       case 'PHOTO': st.photos.push({ ...p, ts: ev.ts }); break;
-      case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
+      case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = p.at && p.at > se.start && p.at < ev.ts ? p.at : ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
       case 'SESSION_PAUSE': { const se = st.sessions[p.id]; if (se && !se.end) { se.pauses = se.pauses || []; const lp = se.pauses.at(-1); if (!lp || lp.to) se.pauses.push({ from: ev.ts, to: null }); } break; }
       case 'SESSION_RESUME': { const se = st.sessions[p.id]; const lp = se?.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; break; }
       case 'SET': {
@@ -1033,4 +1033,33 @@ Analizá progresión por ejercicio, volumen semanal por músculo y estancamiento
   const swims = ['fecha,minutos,esfuerzo,metros', ...state.swims.map(x => [x.date, x.minutes, x.rpe, x.meters ?? ''].join(','))];
   const body = ['fecha,peso,musculo_esqueletico,grasa,estandar', ...state.bodies.map(b => [b.date, b.weight ?? '', b.smm ?? '', b.fat ?? '', b.standard ? 1 : 0].join(','))];
   return `${head}\n\n## Series\n${rows.join('\n')}\n\n## Natación\n${swims.join('\n')}\n\n## InBody\n${body.join('\n')}\n`;
+}
+
+// ---------- 1.0.2 · gemelos: rodilla flexionada (sentado, sóleo) vs extendida (de pie, gastrocnemio) ----------
+// No hay una constante publicada para convertir cargas entre máquinas: el factor se calibra con los datos de la persona
+// (mejor e1RM flexionada / mejor e1RM extendida). Sin datos de ambas, se usa 0,70 como estimación inicial (con la rodilla
+// a 90° el gastrocnemio aporta poco y el par de flexión plantar cae). Siempre se informa como estimación.
+export const CALF_VARIANTS = { flex: 'gemelos_sentado', ext: 'gemelos' };
+export const CALF_DEFAULT_RATIO = 0.7;
+const bestE1 = (state, exId) => Math.max(0, ...state.sets.filter(x => x.exId === exId && !x.warmup).map(x => e1rm(+x.load, x.reps, x.rir)?.value || 0));
+export function calfRatio(state) {
+  const f = bestE1(state, CALF_VARIANTS.flex), e = bestE1(state, CALF_VARIANTS.ext);
+  return f > 0 && e > 0 ? { ratio: Math.round(f / e * 100) / 100, calibrated: true } : { ratio: CALF_DEFAULT_RATIO, calibrated: false };
+}
+// Carga en "equivalente extendido" (para comparar ambas variantes en una sola escala).
+export function calfEquivalent(state, exId, load, reps, rir) {
+  const v = e1rm(+load, reps, rir)?.value; if (!v) return null;
+  const { ratio, calibrated } = calfRatio(state);
+  return { e1rmExt: Math.round((exId === CALF_VARIANTS.flex ? v / ratio : v) * 10) / 10, ratio, calibrated };
+}
+// Esfuerzo de gemelos en una sesión: promedio de las 3 mejores series del día respecto de la mejor marca histórica
+// (ambas en equivalente extendido). 100 % = igualó su mejor marca.
+export function calfEffort(state, sessionId) {
+  const ids = new Set(Object.values(CALF_VARIANTS));
+  const eq = x => calfEquivalent(state, x.exId, x.load, x.reps, x.rir)?.e1rmExt || 0;
+  const all = state.sets.filter(x => ids.has(x.exId) && !x.warmup);
+  const today = all.filter(x => x.sessionId === sessionId).map(eq).sort((a, b) => b - a).slice(0, 3);
+  const best = Math.max(0, ...all.map(eq));
+  if (!today.length || !best) return null;
+  return { pct: Math.round(today.reduce((a, b) => a + b, 0) / today.length / best * 100), sets: today.length };
 }

@@ -204,6 +204,23 @@ ok('abdominales: 1–2 propuestos si están recuperados; ninguno si se entrenaro
   assert.ok(luego.length >= 1 && !luego.includes('crunch_polea'), 'recuperados: rota a otros ejercicios');
 });
 
+ok('gemelos: equivalencia flexionada/extendida y esfuerzo de la sesión', () => {
+  seq = 0;
+  const st0 = E.replay([set('a', '2027-01-10', 'gemelos', 100, 10, 0)]);
+  assert.equal(E.calfRatio(st0).calibrated, false, 'sin datos de ambas: factor estimado');
+  const eq = E.calfEquivalent(st0, 'gemelos_sentado', 70, 10, 0);
+  assert.ok(Math.abs(eq.e1rmExt - 133.3) < 0.2, 'flexionada 70 kg ≈ extendida 100 kg con 0,70');
+  const st = E.replay([set('a', '2027-01-10', 'gemelos', 100, 10, 0), set('b', '2027-01-12', 'gemelos_sentado', 60, 10, 0)]);
+  assert.equal(E.calfRatio(st).calibrated, true); assert.equal(E.calfRatio(st).ratio, 0.6);
+  assert.equal(E.calfEffort(st, 'b').pct, 100, 'con factor calibrado, igualar la marca = 100 %');
+});
+
+ok('cierre de sesión con hora indicada (cierre automático)', () => {
+  seq = 0;
+  const st = E.replay([ev('SESSION_START', { id: 'x', date: '2027-01-12', dayId: 'd1' }, '2027-01-12T10:00:00.000Z'), ev('SESSION_END', { id: 'x', at: '2027-01-12T12:00:00.000Z' }, '2027-01-12T15:00:00.000Z')]);
+  assert.equal(st.sessions.x.end, '2027-01-12T12:00:00.000Z');
+});
+
 ok('rotación: el día siguiente al último hecho', () => {
   seq = 0;
   assert.equal(E.nextRefDay(E.replay([])), 'd1');

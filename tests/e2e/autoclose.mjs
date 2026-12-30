@@ -1,0 +1,22 @@
+// 1.0.2 · La sesión se cierra sola a las 2 h y Hoy deja de proponer el mismo día. Datos sintéticos, reloj simulado.
+import assert from 'node:assert/strict';
+const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
+const U = process.env.URL || 'http://127.0.0.1:8801/';
+const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+await c.clock.install({ time: new Date('2027-01-12T10:00:00') });
+await c.addInitScript(() => { try { localStorage.setItem('te.welcomed', 'true'); } catch {} });
+const p = await c.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+await p.goto(U); await p.waitForTimeout(900);
+const firstDay = await p.locator('#cta [data-a=start]').getAttribute('data-v');
+await p.click('#cta'); await p.waitForTimeout(600);
+assert.ok(await p.locator('.swclock').count() > 0 || await p.isVisible('[data-a=goLog], .plan'), 'sesión abierta');
+await c.clock.fastForward('02:00:40'); await p.waitForTimeout(1200);
+const st = await p.evaluate(async () => { const r = indexedDB.open('training-engine'); return 'ok'; });
+await p.click('nav [data-v=hoy]').catch(() => {}); await p.waitForTimeout(500);
+const btn = p.locator('#cta [data-a=start]');
+assert.equal(await btn.count(), 1, 'Hoy vuelve a ofrecer empezar: la sesión se cerró sola');
+assert.notEqual(await btn.getAttribute('data-v'), firstDay, 'propone el día siguiente, no el mismo');
+assert.deepEqual(errs, []);
+await b.close();
+console.log('OK: cierre automático a las 2 h y rotación del día');
