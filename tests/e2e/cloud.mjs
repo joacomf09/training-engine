@@ -27,7 +27,7 @@ const route = async (ctx) => {
 };
 const dev = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' };
 const R = {}; const errs = [];
-const page = async () => { const c = await b.newContext(dev); await route(c); const p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(1000); return { c, p }; };
+const page = async () => { const c = await b.newContext(dev); await route(c); const p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await p.waitForTimeout(1000); return { c, p }; };
 const datos = async p => { for (const sel of ['#sheet button[data-a=closeSheet]', '[data-a=tSkip]', 'button.back', '[data-a=toOverview]']) { const l = p.locator(sel).first(); if (await l.isVisible().catch(() => false)) { await l.click().catch(() => {}); await p.waitForTimeout(200); } } await p.click('nav [data-v=ajustes]'); await p.waitForTimeout(250); await p.click('[data-a=ajTab][data-v=datos]'); await p.waitForTimeout(250); };
 const login = async (p, email, code = '123456') => { await datos(p); await p.fill('[data-c=email]', email); await p.click('[data-a=cloudSend]'); await p.waitForTimeout(300); await p.fill('[data-c=code]', code); await p.click('[data-a=cloudVerify]'); await p.waitForTimeout(400); if (code === '123456') await settle(p); };
 const toastTxt = p => p.textContent('#toast');

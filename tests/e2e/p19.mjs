@@ -8,7 +8,7 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile
 const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
 const w = (ms = 300) => p.waitForTimeout(ms);
 const R = {};
-await p.goto(U); await w(1000);
+await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await w(1000);
 // Rutina guardada con datos sintéticos (por la app, no inyectados).
 await p.click('[data-a=prepOpen]:not([data-v])'); await w(); await p.click('[data-a=prepSplit][data-v=pull]'); await p.click('[data-a=prepGen]'); await w();
 await p.fill('[data-a=prepName]', 'Pull prueba'); await p.dispatchEvent('[data-a=prepName]', 'change'); await p.click('[data-a=prepSave]'); await w();

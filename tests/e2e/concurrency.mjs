@@ -5,7 +5,7 @@ const U = process.env.U || 'http://127.0.0.1:8801/';
 const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
 const errs = []; const R = {};
-const tab = async () => { const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(900); return p; };
+const tab = async () => { const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.addInitScript(() => localStorage.setItem('te.welcomed', 'true')); await p.goto(U); await p.waitForTimeout(900); return p; };
 const read = p => p.evaluate(async () => { const E = await import('./engine.js'); const evs = await new Promise(res => { const r = indexedDB.open('training-engine', 1); r.onsuccess = () => { const q = r.result.transaction('events').objectStore('events').getAll(); q.onsuccess = () => res(q.result); }; }); const st = E.replay(evs); return { n: evs.length, seqs: evs.map(e => e.seq), ok: E.verifyBackup(evs).ok, sets: st.sets.length, loads: st.sets.map(s => s.load + 'x' + s.reps).join(' '), notes: evs.filter(e => e.type === 'EX_PREF' && e.payload.note).length }; });
 const fill = async (p, load, reps) => { await p.fill('input[data-f=load]', String(load)); await p.fill('input[data-f=reps]', String(reps)); await p.click('.seg button[data-v="1"]'); };
 
