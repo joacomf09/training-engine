@@ -92,7 +92,7 @@ await ctx.route('https://wger.de/**', r => { const u = new URL(r.request().url()
     : { license: { short_name: 'CC-BY-SA 4' }, translations: [{ language: 7, name: 'Remo en T', description: '<p>Colocate sobre la barra con las rodillas flexionadas.</p><p>Tirá hacia el pecho con la espalda recta.</p>', license_author: 'autor' }] };
   r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } }); });
 await p2.click('button[data-a=exNew] >> nth=0'); await w(p2);
-await p2.fill('#sheet [data-n=name]', 'Remo en T'); await p2.click('#sheet [data-a=exLookup]'); await w(p2, 500);
+await p2.fill('#sheet [data-n=name]', 'Remo en T'); await p2.locator('#sheet [data-n=name]').blur(); await p2.click('#sheet [data-a=exLookup]'); await w(p2, 500);
 await p2.click('#sheet [data-a=exLookupPick]'); await w(p2, 500);
 R.propuestaCargada = (await p2.inputValue('#sheet [data-n=desc]')).startsWith('Colocate') && /Propuesta automática/.test(await p2.locator('#sheet').innerText());
 R.wgerSoloTermino = wgerCalls.length === 2 && wgerCalls[0] === '/api/v2/exercise/search/?language=es,en&term=Remo%20en%20T';
