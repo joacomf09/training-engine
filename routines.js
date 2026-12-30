@@ -1,7 +1,7 @@
 // FORZA · preparar entrenamientos (P-18). Lógica pura, sin DOM: generador personalizado inspirado en SwimOS,
 // divisiones (Full Body, Upper/Lower, Push/Pull/Legs), rutinas guardadas y planes semanales.
 // No reemplaza la recomendación de Cayo (planDay): es un camino alternativo. Las sesiones usan el mismo registro.
-import { REFERENCE, exInfo, allExercises, activeGym, exposures, MUSCLE_LABEL, weekStart, addDays } from './engine.js';
+import { REFERENCE, exInfo, allExercises, activeGym, exposures, MUSCLE_LABEL, weekStart, addDays, HINGE } from './engine.js';
 
 // ---------- divisiones ----------
 // Cada hueco pide un músculo principal y, opcionalmente, un tipo ('comp' multiarticular o 'iso' aislamiento).
@@ -78,7 +78,7 @@ export function generateWorkout(state, split, opts = {}) {
   for (const slot of slots) {
     const [x] = candidates(state, slot, opts, used);
     if (!x) { warnings.push(`Sin ejercicio disponible para ${MUSCLE_LABEL[slot.m]} con el equipo elegido.`); continue; }
-    used.add(x.id);
+    used.add(x.id); if (HINGE.has(x.id)) for (const h of HINGE) used.add(h);
     items.push(itemFor(state, x, goal, opts, `${MUSCLE_LABEL[slot.m]}${slot.kind === 'comp' ? ' · multiarticular' : ''}`));
   }
   // Gemelos van en todas las divisiones de pierna: el recorte por tiempo no los quita.

@@ -206,6 +206,8 @@ export function allExercises(state) {
 // cayo = en cuántas de las 19 rutinas aparece el ejercicio. Rangos y drops: los de sus versiones más recientes.
 // focus = series fraccionales objetivo por sesión (propuesta de la especificación: reparte más espalda,
 // isquios y cuádriceps, menos brazos y antebrazos que la rutina de agosto 2026; hablarlo con Cayo).
+// 1.0.2: variantes de bisagra de cadera (peso muerto y rumano). El plan automático no pone dos el mismo día.
+export const HINGE = new Set(['peso_muerto', 'peso_muerto_sumo', 'peso_muerto_manc', 'rdl', 'rdl_bstance']);
 const ABS_ROTATION = ['crunch_polea', 'colgado_piernas', 'plank', 'crunch_maquina', 'oblicuos_polea', 'rodillo', 'dead_bug', 'plank_lateral'];
 const I = (ex, sets, lo, hi, cayo, extra = {}) => ({ ex, sets, lo, hi, rir: extra.drop ? 0 : 1, cayo, ...extra });
 export const REFERENCE = {
@@ -490,6 +492,7 @@ export function planDay(state, dayId, date) {
   for (const it of pool) {
     if (items.length >= REFERENCE.maxExercises || total >= REFERENCE.maxSets) break;
     if (unavailable.has(it.ex) || items.some(x => x.ex === it.ex)) continue;
+    if (HINGE.has(it.ex) && items.some(x => HINGE.has(x.ex))) continue; // peso muerto y rumano: uno solo por día
     const n = Math.max(0, ...prim(it.ex).map(need));
     if (n < (mi.deload ? 1 : 2)) continue;
     let sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));

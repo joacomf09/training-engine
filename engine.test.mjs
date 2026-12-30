@@ -221,6 +221,14 @@ ok('cierre de sesión con hora indicada (cierre automático)', () => {
   assert.equal(st.sessions.x.end, '2027-01-12T12:00:00.000Z');
 });
 
+ok('peso muerto y rumano no van el mismo día', () => {
+  seq = 0;
+  for (const d of ['d1', 'd2', 'd3', 'd4', 'd5', 'd6']) {
+    const p = E.planDay(E.replay([]), d, '2027-01-12');
+    assert.ok(p.items.filter(x => E.HINGE.has(x.ex)).length <= 1, d);
+  }
+});
+
 ok('rotación: el día siguiente al último hecho', () => {
   seq = 0;
   assert.equal(E.nextRefDay(E.replay([])), 'd1');
