@@ -190,7 +190,13 @@ const CATALOG_BY_ID = Object.fromEntries(CATALOG.map(e => [e.id, e]));
 
 export function exInfo(state, exId) {
   const base = CATALOG_BY_ID[exId] || state?.customEx?.[exId] || { id: exId, name: exId, muscles: {}, unit: 'kg', inc: 2.5, kind: 'iso' };
-  return { ...base, ...(state?.exPrefs?.[exId] || {}) };
+  const pref = state?.exPrefs?.[exId] || {};
+  const out = { ...base, ...pref };
+  // 1.0.2: unidad por gimnasio (p. ej. mancuernas en libras en un gimnasio y en kilos en otro). Gana sobre la unidad general.
+  const gu = pref.unitGym?.[state?.settings?.activeGym];
+  if (gu === 'kg' || gu === 'lb') out.unit = gu;
+  if (out.unit === 'lb' && out.equip === 'mancuerna' && pref.inc == null) out.inc = 5;
+  return out;
 }
 export function allExercises(state) {
   return [...CATALOG, ...Object.values(state?.customEx || {})].map(e => exInfo(state, e.id));
@@ -200,6 +206,7 @@ export function allExercises(state) {
 // cayo = en cuántas de las 19 rutinas aparece el ejercicio. Rangos y drops: los de sus versiones más recientes.
 // focus = series fraccionales objetivo por sesión (propuesta de la especificación: reparte más espalda,
 // isquios y cuádriceps, menos brazos y antebrazos que la rutina de agosto 2026; hablarlo con Cayo).
+const ABS_ROTATION = ['crunch_polea', 'colgado_piernas', 'plank', 'crunch_maquina', 'oblicuos_polea', 'rodillo', 'dead_bug', 'plank_lateral'];
 const I = (ex, sets, lo, hi, cayo, extra = {}) => ({ ex, sets, lo, hi, rir: extra.drop ? 0 : 1, cayo, ...extra });
 export const REFERENCE = {
   name: 'Referencia Cayo (19 rutinas, 2023–2026)',
@@ -489,6 +496,23 @@ export function planDay(state, dayId, date) {
     if (mi.deload) sets = Math.max(1, Math.min(sets, Math.ceil(it.sets / 2)));
     if (time + minutes(it, sets) > budget) { sets = Math.floor((budget - time) / (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5)); if (sets < 2) continue; }
     push(it, sets, { baseSets: mi.deload ? it.sets : sets });
+  }
+  // Abdominales: si están recuperados y la semana no llegó al rango, se proponen 1–2 ejercicios al final del día.
+  // Rotan respecto de la última vez que se entrenaron. No cuentan contra el tope de ejercicios del día.
+  if (!items.some(it => prim(it.ex).includes('abdominales'))) {
+    const refNow = date === ymd(new Date()) ? new Date() : new Date(parseYmd(date).getTime() + 12 * 36e5);
+    const rec = recoveryMap(before, refNow).abdominales ?? 100;
+    const absDone = done.abdominales || 0;
+    if (rec >= 90 && absDone < (S.rangeHigh || 20) / 2) {
+      const lastAbs = [...before.sets].reverse().find(x => (exInfo(state, x.exId).muscles.abdominales || 0) >= 1);
+      const lastIds = new Set(lastAbs ? before.sets.filter(x => x.date === lastAbs.date && (exInfo(state, x.exId).muscles.abdominales || 0) >= 1).map(x => x.exId) : []);
+      const opts = ABS_ROTATION.filter(id => !unavailable.has(id) && state.catalog?.[id] !== null).sort((x, y) => (lastIds.has(x) ? 1 : 0) - (lastIds.has(y) ? 1 : 0));
+      const want = absDone < 4 && budget - time >= 12 ? 2 : 1;
+      for (const id of opts.slice(0, want)) {
+        const it = I(id, 3, 12, 15, 0, { abs: true });
+        push(it, mi.deload ? 2 : 3, { baseSets: 3 });
+      }
+    }
   }
   for (const it of items) it.why = prim(it.ex).map(m => `${MUSCLE_LABEL[m]} ${fmt(done[m] || 0)} en la semana${adjs[m] ? ` · ajuste ${adjs[m] > 0 ? '+' : ''}${adjs[m]} por sensaciones` : ''}`).join(' · ');
   return { day, items, target, done, total, minutes: Math.round(time), meso: mi, gym };

@@ -187,10 +187,21 @@ ok('plan del día: repite los accesorios de la última vez', () => {
   seq = 0;
   const st = E.replay([]);
   const p1 = E.planDay(st, 'd2', '2027-01-12');
-  const altered = p1.items.filter(x => !x.anchor).reverse();
+  const altered = p1.items.filter(x => !x.anchor && !x.abs).reverse();
   const st2 = E.replay([ev('SESSION_START', { id: 'q', date: '2027-01-12', dayId: 'd2', plan: [...p1.items.filter(x => x.anchor), ...altered] })]);
   const p2 = E.planDay(st2, 'd2', '2027-01-19');
-  assert.deepEqual(p2.items.filter(x => !x.anchor).map(x => x.ex), altered.map(x => x.ex).filter(id => p2.items.some(y => y.ex === id)));
+  assert.deepEqual(p2.items.filter(x => !x.anchor && !x.abs).map(x => x.ex), altered.map(x => x.ex).filter(id => p2.items.some(y => y.ex === id)));
+});
+
+ok('abdominales: 1–2 propuestos si están recuperados; ninguno si se entrenaron ayer; rotan', () => {
+  seq = 0;
+  const p = E.planDay(E.replay([]), 'd2', '2027-01-12');
+  const abs = p.items.filter(x => x.abs);
+  assert.ok(abs.length >= 1 && abs.length <= 2, 'propone 1 o 2');
+  const ayer = E.replay([set('a', '2027-01-11', 'crunch_polea', 20, 15, 1), set('a', '2027-01-11', 'crunch_polea', 20, 15, 1), set('a', '2027-01-11', 'crunch_polea', 20, 15, 1), set('a', '2027-01-11', 'colgado_piernas', 0, 12, 1), set('a', '2027-01-11', 'colgado_piernas', 0, 12, 1), set('a', '2027-01-11', 'colgado_piernas', 0, 12, 1)]);
+  assert.equal(E.planDay(ayer, 'd2', '2027-01-12').items.filter(x => x.abs).length, 0, 'sin recuperar: nada');
+  const luego = E.planDay(ayer, 'd2', '2027-01-15').items.filter(x => x.abs).map(x => x.ex);
+  assert.ok(luego.length >= 1 && !luego.includes('crunch_polea'), 'recuperados: rota a otros ejercicios');
 });
 
 ok('rotación: el día siguiente al último hecho', () => {

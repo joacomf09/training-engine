@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -858,9 +858,10 @@ function controls(c, focus) {
   const b = barBreakdown(c.ex, c.d.load);
   const { d, ex } = c;
   const plates = d.load==null ? null : E.platesPerSide(ST, d.exId, d.load);
-  const perSide = b && b.side === '' ? '' : ex.unit === 'lb' ? 'por lado' : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
+  const perSide = b && b.side === '' ? '' : ex.unit === 'lb' ? (ex.equip === 'mancuerna' ? 'por mancuerna' : 'por lado') : plates ? (plates.plates.length ? `por lado: ${plates.plates.map(f).join(' + ')}${plates.rest ? ` (faltan ${f(plates.rest)})` : ''}` : (ex.equip === 'disco' ? 'Sin discos añadidos' : 'Barra sola')) : '';
   const stepL = Math.abs(E.stepLoad(ST, d.exId, d.load || 0, 1) - (d.load || 0));
-  return `<div class="ctl">
+  const sw = (ex.unit === 'kg' || ex.unit === 'lb') ? `<div class="unitsw" role="group" aria-label="Unidad de peso"><button data-a="unitSw" data-v="kg" aria-pressed="${ex.unit === 'kg'}">kg</button><button data-a="unitSw" data-v="lb" aria-pressed="${ex.unit === 'lb'}">lb</button></div>` : '';
+  return `${sw}<div class="ctl">
     <div class="vcard ${focus === 'load' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Total con barra</div>' : ''}<label><input data-f="load" inputmode="decimal" enterkeyhint="done" value="${d.load == null ? '' : f(d.load)}" placeholder="—" aria-label="Carga en ${UNIT_LONG[ex.unit]}"><span class="u">${esc(UNIT[ex.unit])}</span></label>
       <div class="pm"><button data-hold="step" data-f="load" data-v="-1" aria-label="Bajar carga">−</button><button data-hold="step" data-f="load" data-v="1" aria-label="Subir carga ${f(stepL)} ${UNIT_LONG[ex.unit]}">+</button></div><div class="hint" data-hint="load">${esc(perSide)}</div></div>
     <div class="vcard ${focus === 'reps' ? 'focus' : ''}">${b ? '<div class="tiny" style="text-align:center">Repeticiones</div>' : ''}<label><input data-f="reps" inputmode="numeric" enterkeyhint="done" value="${d.reps ?? ''}" aria-label="Repeticiones"><span class="u">reps</span></label>
@@ -876,12 +877,13 @@ function restPanel(c) {
   const { d, work, ex } = c;
   const last = work.at(-1) || c.done.at(-1);
   return `<section class="rest ${TM.done ? 'done' : ''}" aria-label="Descanso"><div class="head"><span class="kicker">Descanso</span><span class="sub">${work.length} de ${c.it.sets || '·'} guardadas</span></div>
-    <div class="ringrow"><button class="ring" data-a="tFull" aria-label="Ampliar el reloj a pantalla completa">${ringSVG(timerFrac())}<span class="c"><span class="t">${timerText()}</span><span class="l">Descanso</span></span></button>
+    <div class="ringrow"><div class="ringcol"><button class="ring" data-a="tFull" aria-label="Ampliar el reloj a pantalla completa">${ringSVG(timerFrac())}<span class="c"><span class="t">${timerText()}</span><span class="l">Descanso</span></span></button>
+      <button class="btn primary ringbtn" data-a="tSkip">${TM.done ? `Registrar ${d.warmup ? 'aproximación' : `serie ${work.length + 1}`}` : 'Terminar descanso'}</button></div>
       <div class="adj"><button data-a="tAdj" data-v="-15" aria-label="Restar 15 segundos">−15 s</button><button data-a="tAdj" data-v="15" aria-label="Sumar 15 segundos">+15 s</button><button data-a="tFloat" style="min-height:44px;font-size:.875rem;font-family:Inter">Minimizar</button></div></div>
     <h3>Prepará la ${d.warmup ? 'aproximación' : `serie ${work.length + 1}`}</h3>
     ${controls(c, null)}${calfControls(c)}
     ${last ? `<p class="sub">Última serie <span class="num" style="color:var(--ink);margin:0 8px">${f(last.load)} ${esc(UNIT[ex.unit])} × ${last.reps}</span>${last.rir != null ? `RIR ${last.rir === 4 ? '4+' : last.rir}` : ''}</p>` : ''}
-    <button class="btn primary block" style="min-height:56px" data-a="tSkip">${TM.done ? `Registrar ${d.warmup ? 'aproximación' : `serie ${work.length + 1}`}` : 'Terminar descanso'}</button></section>`;
+    </section>`;
 }
 function readDraftInputs() {
   const d = UI.draft; if (!d) return;
@@ -1815,7 +1817,7 @@ const A = {
     if(calf)d.calf.setId='T'+uid();
     saveDraft();
     const undo = { a: 'undoSet', v: calf?id+','+calf.setId:id, label: 'Deshacer' };
-    if(calf)toast('Superserie guardada: 2 ejercicios','',undo); else if (prs.length) toast('★ Récord de ' + prs.map(p => PR_LABEL[p.type]).join(', '), 'pr', undo); else toast('Serie guardada', '', undo);
+    if(calf)toast('Superserie guardada: 2 ejercicios','',undo); else if (prs.length) toast('★ Récord de ' + prs.map(p => PR_LABEL[p.type]).join(', '), 'pr', undo); /* 1.0.2: sin aviso para una serie común; se corrige tocando la fila */
     if (awaitingNext(logCtx())) {
       stopTimer(); window.scrollTo(0, 0); render(); return;
     }
@@ -1873,6 +1875,13 @@ const A = {
     await emitMany(ids.map(id => ['SET_EDIT', { id, machine: name }]), { silent: true });
     if (UI.draft?.exId === exId) initDraft(UI.draft.slot, exId);
     renderSheet(); render(); toast(`${plural(ids.length, 'serie', 'series')} asignadas a ${name}`);
+  },
+  unitSw: async el => {
+    const { slot, exId } = UI.draft || {}; if (!exId) return;
+    const u = el.dataset.v, gym = ST.settings.activeGym; if (E.exInfo(ST, exId).unit === u) return;
+    readDraftInputs();
+    await emit('EX_PREF', { exId, unitGym: { ...(ST.exPrefs[exId]?.unitGym || {}), [gym]: u } }, { silent: true });
+    initDraft(slot, exId); render(); toast(u === 'lb' ? 'En libras en este gimnasio' : 'En kilos en este gimnasio');
   },
   unit: async el => {
     const { slot, exId } = UI.draft;
