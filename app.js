@@ -242,7 +242,7 @@ async function boot() {
   window.addEventListener('storage', e => { if ((e.key === PROFILE_KEY && readProfile() !== PROFILE) || (e.key === GUEST_KEY && !PROFILE && guestGen() !== bootGuest)) hideAndReload(); });
   try { db = await openDB(); } catch (e) { $('#app').innerHTML = `<div class="card">No se pudo abrir el almacenamiento del teléfono: ${esc(e.message)}</div>`; return; }
   EVENTS = (await loadAll()).sort((a, b) => a.seq - b.seq);
-  const firstVisit = !EVENTS.length;
+  const firstVisit = !EVENTS.length && !bootGuest;
   if (!EVENTS.length) await emit('INIT', { settings: E.DEFAULT_SETTINGS, app_version: APP_VERSION }, { silent: true });
   ST = E.replay(EVENTS);
   await migratePrefs();
