@@ -1,0 +1,24 @@
+// 1.0.3 · Reabrir una sesión terminada para agregar series (p. ej. abdominales que faltó cargar). Datos sintéticos.
+import assert from 'node:assert/strict';
+const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
+const U = process.env.URL || 'http://127.0.0.1:8801/';
+const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+await c.addInitScript(() => { try { localStorage.setItem('te.welcomed', 'true'); } catch {} });
+const p = await c.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+await p.goto(U); await p.waitForTimeout(900);
+await p.click('#cta'); await p.waitForTimeout(600);
+await p.click('text=Prensa'); await p.waitForTimeout(400);
+await p.fill('[data-f=load]', '100'); await p.fill('[data-f=reps]', '10'); await p.click('[data-a=saveSet]'); await p.waitForTimeout(500);
+await p.click('[data-a=tSkip]').catch(() => {}); await p.waitForTimeout(300);
+await p.click('button.back').catch(() => {}); await p.waitForTimeout(300);
+await p.click('text=Terminar sesión'); await p.waitForTimeout(400);
+await p.locator('#sheet [data-a=endSession]').last().click(); await p.waitForTimeout(700);
+const btn = p.locator('#sheet [data-a=reopenSession]');
+assert.equal(await btn.count(), 1, 'botón de reabrir al terminar');
+await btn.click(); await p.waitForTimeout(150); await btn.click(); await p.waitForTimeout(700);
+assert.ok(await p.isVisible('text=Terminar sesión'), 'la sesión vuelve a estar abierta');
+assert.ok(await p.locator('text=Prensa').count() > 0, 'con sus ejercicios');
+assert.deepEqual(errs, []);
+await b.close();
+console.log('OK: reabrir una sesión terminada');

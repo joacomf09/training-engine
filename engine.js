@@ -572,6 +572,8 @@ export function replay(events) {
       case 'MEASURE': st.measures.push({ ...p, ts: ev.ts }); break;
       case 'PHOTO': st.photos.push({ ...p, ts: ev.ts }); break;
       case 'SESSION_END': if (st.sessions[p.id]) { const se = st.sessions[p.id]; se.end = p.at && p.at > se.start && p.at < ev.ts ? p.at : ev.ts; se.note = p.note || ''; const lp = se.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; } break;
+      // 1.0.3: reabrir una sesión cerrada para agregar o corregir series. El tiempo cerrado cuenta como pausa.
+      case 'SESSION_REOPEN': { const se = st.sessions[p.id]; if (se && se.end) { se.pauses = se.pauses || []; se.pauses.push({ from: se.end, to: ev.ts }); se.reopenedAt = ev.ts; delete se.end; } break; }
       case 'SESSION_PAUSE': { const se = st.sessions[p.id]; if (se && !se.end) { se.pauses = se.pauses || []; const lp = se.pauses.at(-1); if (!lp || lp.to) se.pauses.push({ from: ev.ts, to: null }); } break; }
       case 'SESSION_RESUME': { const se = st.sessions[p.id]; const lp = se?.pauses?.at(-1); if (lp && !lp.to) lp.to = ev.ts; break; }
       case 'SET': {
@@ -621,7 +623,7 @@ export function routine(state, id = state.activeRoutine) { return id ? state.rou
 export function openSession(state, now = new Date()) {
   const open = Object.values(state.sessions).filter(s => !s.end).sort((a, b) => cmp(b.start, a.start))[0];
   if (!open) return null;
-  return (now - new Date(open.start)) / 36e5 < 14 ? open : { ...open, stale: true };
+  return (now - new Date(open.reopenedAt || open.start)) / 36e5 < 14 ? open : { ...open, stale: true };
 }
 
 // Cronómetro de la sesión: tiempo desde el inicio menos las pausas. paused = hay una pausa abierta.

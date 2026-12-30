@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -903,9 +903,10 @@ function restPanel(c) {
 const AUTO_CLOSE_MS = 2 * 36e5;
 async function autoCloseSession() {
   const o = Object.values(ST.sessions || {}).filter(s => !s.end).sort((a, b) => (a.start < b.start ? 1 : -1))[0];
-  if (!o || UI.ending || Date.now() - new Date(o.start) < AUTO_CLOSE_MS) return;
+  const ref = o?.reopenedAt || o?.start; // una sesión reabierta tiene otras 2 h desde que se reabrió
+  if (!o || UI.ending || Date.now() - new Date(ref) < AUTO_CLOSE_MS) return;
   const lastTs = E.sessionSets(ST, o.id).map(s => s.ts).filter(Boolean).sort().at(-1);
-  const twoH = new Date(new Date(o.start).getTime() + AUTO_CLOSE_MS).toISOString();
+  const twoH = new Date(new Date(ref).getTime() + AUTO_CLOSE_MS).toISOString();
   const at = lastTs && lastTs > twoH ? lastTs : twoH;
   UI.ending = true;
   try { await emit('SESSION_END', { id: o.id, note: 'Cerrada automáticamente a las 2 h', at }, { silent: true }); } catch { return; } finally { UI.ending = false; }
@@ -1033,7 +1034,11 @@ function sheetSession() {
   const exId = UI.sdraft.exId;
   const sets = E.sessionSets(ST, s.id).filter(x => !exId || x.exId === exId);
   return `${sheetHead(esc(exId ? E.exInfo(ST, exId).name : E.sessionName(s)))}<p class="sub">${fdate(s.date)}${s.gymId ? ' · ' + esc(ST.settings.gyms.find(g => g.id === s.gymId)?.name || '') : ''}</p>
-    <table class="t"><tr><th>#</th><th>Carga</th><th>Reps</th><th>RIR</th><th></th></tr>${sets.map((x, i) => `<tr><td>${x.warmup ? 'A' : i + 1}</td><td class="num">${f(x.load)} ${esc(UNIT[x.unit] || '')}</td><td class="num">${x.reps}</td><td>${x.rir ?? '–'}</td><td>${E.prsForSet(ST, x).length ? '<span class="pill gold">récord</span>' : ''}${x.pain ? ` <span class="pill sore">${esc(x.pain)}</span>` : ''}${x.edited ? ' <span class="tiny">corregida</span>' : ''}</td></tr>`).join('')}</table>`;
+    <table class="t"><tr><th>#</th><th>Carga</th><th>Reps</th><th>RIR</th><th></th></tr>${sets.map((x, i) => `<tr><td>${x.warmup ? 'A' : i + 1}</td><td class="num">${f(x.load)} ${esc(UNIT[x.unit] || '')}</td><td class="num">${x.reps}</td><td>${x.rir ?? '–'}</td><td>${E.prsForSet(ST, x).length ? '<span class="pill gold">récord</span>' : ''}${x.pain ? ` <span class="pill sore">${esc(x.pain)}</span>` : ''}${x.edited ? ' <span class="tiny">corregida</span>' : ''}</td></tr>`).join('')}</table>
+    ${s.end && !exId ? reopenBtn(s.id) : ''}`;
+}
+function reopenBtn(id) {
+  return `<button class="btn block" style="margin-top:var(--s4)" data-a="reopenSession" data-v="${esc(id)}">Reabrir para agregar o corregir series</button><p class="tiny" style="text-align:center">Las series nuevas quedan con la fecha de esa sesión. Se vuelve a cerrar sola a las 2 h.</p>`;
 }
 function sheetEditSet() {
   const s = UI.sdraft;
@@ -1723,7 +1728,7 @@ function finishCard(id){
   ${records.length?`<h3>Récords · ${records.length}</h3>${records.map(s=>`<p>${esc(E.exInfo(ST,s.exId).name)} · ${f(s.load)} ${esc(UNIT[s.unit])} × ${s.reps}</p>`).join('')}`:''}
   <details><summary>Ver ejercicios y series</summary>${exRows}</details></div>
   ${decide}
-  <button class="btn block" data-a="viewDay" data-v="${esc(id)}">Ver series y corregir</button>`;
+  <button class="btn block" data-a="viewDay" data-v="${esc(id)}">Ver series y corregir</button>${session.end ? reopenBtn(id) : ""}`;
 }
 
 const A = {
@@ -1731,6 +1736,14 @@ const A = {
   calendarDay: el=>{UI.calendarDate=el.dataset.v;render();},
   monthStep: el=>{const first=(UI.month||today()).slice(0,7)+'-01';UI.month=E.addDays(first,+el.dataset.v>0?32:-1);UI.calendarDate=null;render();},
   viewDay: el=>openSheet('session',{id:el.dataset.v}),
+  reopenSession: async el => {
+    const id = el.dataset.v, s = ST.sessions[id]; if (!s || !s.end) return;
+    const cur = E.openSession(ST); if (cur && cur.id !== id) return toast('Primero cerrá el entrenamiento en curso');
+    if (!armed(el, 'Tocá otra vez para reabrir la sesión del ' + fdate(s.date))) return;
+    await emit('SESSION_REOPEN', { id }, { silent: true });
+    closeSheet(); UI.tab = 'hoy'; UI.hoyDay = null; UI.draft = null; UI.screen = 'session'; window.scrollTo(0, 0); render();
+    toast('Sesión reabierta: agregá lo que faltó y terminala');
+  },
   compareMode: el=>{UI.compare=el.value;render();},
   resetTimes: async()=>{ const ids=Object.keys(ST.exPrefs).filter(id=>ST.exPrefs[id].rest!=null); if(ids.length) await emitMany(ids.map(exId=>['EX_PREF',{exId,rest:null}]),{silent:true}); toast('Descansos restablecidos');},
   switchPref: async el=>{
