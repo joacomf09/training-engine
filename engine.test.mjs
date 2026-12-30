@@ -235,6 +235,16 @@ ok('peso muerto y rumano no van el mismo día', () => {
   }
 });
 
+ok('reabrir una sesión cerrada: vuelve a estar abierta y el tiempo cerrado cuenta como pausa', () => {
+  seq = 0;
+  const evs = [ev('SESSION_START', { id: 'r', date: '2027-01-12', dayId: 'd1' }, '2027-01-12T10:00:00.000Z'), ev('SESSION_END', { id: 'r' }, '2027-01-12T11:00:00.000Z'), ev('SESSION_REOPEN', { id: 'r' }, '2027-01-12T17:00:00.000Z')];
+  const st = E.replay(evs);
+  assert.equal(st.sessions.r.end, undefined); assert.equal(st.sessions.r.reopenedAt, '2027-01-12T17:00:00.000Z');
+  assert.ok(E.openSession(st, new Date('2027-01-12T17:05:00Z')) && !E.openSession(st, new Date('2027-01-12T17:05:00Z')).stale, 'abierta, no vieja');
+  const st2 = E.replay([...evs, ev('SESSION_END', { id: 'r' }, '2027-01-12T17:20:00.000Z')]);
+  assert.equal(st2.sessions.r.end, '2027-01-12T17:20:00.000Z');
+});
+
 ok('rotación: el día siguiente al último hecho', () => {
   seq = 0;
   assert.equal(E.nextRefDay(E.replay([])), 'd1');
