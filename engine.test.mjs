@@ -167,7 +167,8 @@ ok('plan del día: fijos primero, respeta topes y apunta al foco', () => {
   for (const d of E.REFERENCE.days) {
     const p = E.planDay(st, d.id, '2027-01-11');
     assert.equal(p.items[0].ex, d.anchors[0].ex);
-    assert.ok(p.items.length <= E.REFERENCE.maxExercises && p.total <= E.REFERENCE.maxSets, d.id);
+    const core = p.items.filter(x => !x.abs); // los abdominales propuestos van aparte de los topes
+    assert.ok(core.length <= E.REFERENCE.maxExercises && core.reduce((t, x) => t + x.sets, 0) <= E.REFERENCE.maxSets, d.id);
     const got = {};
     for (const it of p.items) for (const [m, w] of Object.entries(E.exInfo(st, it.ex).muscles)) got[m] = (got[m] || 0) + it.sets * (w >= 1 ? 1 : 0.5);
     for (const [m, t] of Object.entries(d.focus)) assert.ok((got[m] || 0) >= t - 2, `${d.id}: ${m} ${got[m] || 0} de ${t}`);
@@ -225,6 +226,23 @@ ok('hip thrust en todos los días de pierna', () => {
   seq = 0;
   for (const d of ['d1', 'd4']) assert.ok(E.planDay(E.replay([]), d, '2027-01-12').items.some(x => x.ex === 'hip_thrust'), d);
   assert.ok(!E.planDay(E.replay([]), 'd3', '2027-01-12').items.some(x => x.ex === 'hip_thrust'), 'no en pecho');
+});
+
+ok('hipertrofia: ningún músculo pasa de ~11 series por sesión y el día usa el volumen de Cayo', () => {
+  const st = E.replay([]);
+  for (const d of E.REFERENCE.days) {
+    const p = E.planDay(st, d.id, '2027-01-12'), got = {};
+    for (const it of p.items.filter(x => !x.anchor && !x.abs)) for (const [m, w] of Object.entries(E.exInfo(st, it.ex).muscles)) if (w >= 1) got[m] = (got[m] || 0) + it.sets;
+    for (const [m, n] of Object.entries(got)) assert.ok(n <= 11, d.id + ' ' + m + ' ' + n);
+    assert.ok(p.items.filter(x => !x.abs).length >= 5, d.id + ' al menos 5 ejercicios');
+  }
+});
+
+ok('descanso: 1:30 músculos grandes, 1:00 chicos, y gana el guardado por ejercicio', () => {
+  const st = E.replay([]);
+  assert.equal(E.restDefault(st, 'prensa'), 90); assert.equal(E.restDefault(st, 'vuelo_lateral'), 60);
+  seq = 0; const st2 = E.replay([ev('EX_PREF', { exId: 'prensa', rest: 150 })]);
+  assert.equal(E.restDefault(st2, 'prensa'), 150);
 });
 
 ok('peso muerto y rumano no van el mismo día', () => {

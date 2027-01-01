@@ -27,9 +27,9 @@ export const DEFAULT_SETTINGS = {
   phase: null, phaseFrom: null,
   gyms: [DEFAULT_GYM], activeGym: 'g1',
   priorities: [],       // músculos a especializar (+2 series por sesión)
-  sessionMinutes: 75,
+  sessionMinutes: 90,
   meso: null,           // { start: 'YYYY-MM-DD', weeks: 5 } → la última semana es descarga
-  restComp: 150, restIso: 90,
+  restComp: 150, restIso: 90, restBig: 90, restSmall: 60,
 };
 
 // unit: 'kg' | 'lb' (lb por lado) | 'placas' | 'pc' (peso corporal; carga = lastre)
@@ -207,12 +207,20 @@ export function allExercises(state) {
 // focus = series fraccionales objetivo por sesión (propuesta de la especificación: reparte más espalda,
 // isquios y cuádriceps, menos brazos y antebrazos que la rutina de agosto 2026; hablarlo con Cayo).
 // 1.0.2: variantes de bisagra de cadera (peso muerto y rumano). El plan automático no pone dos el mismo día.
+// 1.0.5 · Descanso: el último que el usuario dejó para ese ejercicio; si no, 1:30 músculos grandes y 1:00 chicos.
+export const BIG_MUSCLES = new Set(['cuadriceps', 'isquios', 'gluteos', 'espalda', 'pecho', 'lumbares']);
+export function restDefault(state, exId) {
+  const ex = exInfo(state, exId), S = state.settings;
+  if (ex.rest) return ex.rest;
+  const main = Object.entries(ex.muscles || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return BIG_MUSCLES.has(main) ? (S.restBig ?? 90) : (S.restSmall ?? 60);
+}
 export const HINGE = new Set(['peso_muerto', 'peso_muerto_sumo', 'peso_muerto_manc', 'rdl', 'rdl_bstance']);
 const ABS_ROTATION = ['crunch_polea', 'colgado_piernas', 'plank', 'crunch_maquina', 'oblicuos_polea', 'rodillo', 'dead_bug', 'plank_lateral'];
 const I = (ex, sets, lo, hi, cayo, extra = {}) => ({ ex, sets, lo, hi, rir: extra.drop ? 0 : 1, cayo, ...extra });
 export const REFERENCE = {
   name: 'Referencia Cayo (19 rutinas, 2023–2026)',
-  maxExercises: 8, maxSets: 24,
+  maxExercises: 10, maxSets: 28,
   days: [
     { id: 'd1', name: 'Cuádriceps', focus: { cuadriceps: 8, gluteos: 4, gemelos: 3 },
       anchors: [I('prensa', 3, 10, 12, 10), I('hip_thrust', 4, 6, 8, 13)],
@@ -457,13 +465,20 @@ export function planDay(state, dayId, date) {
   const planned = {};
   const add = (it, sets) => { for (const [m, w] of Object.entries(exInfo(state, it.ex).muscles)) planned[m] = (planned[m] || 0) + sets * (w >= 1 ? 1 : S.indirect); };
   const need = m => (target[m] ?? 0) - (planned[m] || 0);
+  // 1.0.5 · Hipertrofia: se parte del día completo de Cayo (sus ejercicios y series). Solo se recorta cuando un músculo
+  // pasaría de ~11 series en la sesión (por encima rinde poco), cuando la semana llega al máximo del rango, o por tiempo.
+  // Lo que faltó en la semana se recupera solo: el día siguiente que trabaja ese músculo tiene margen hasta 11.
+  const SESSION_CAP = 11;
+  const cap = m => { const pri = (S.priorities || []).includes(m) ? 2 : 0; const adj = mi.deload ? 0 : (adjs[m] ?? volumeAdj(state, m, date));
+    return Math.max(0, Math.min(Math.round(SESSION_CAP * mi.mult) + adj + (mi.deload ? 0 : pri), S.rangeHigh - (done[m] || 0))); };
+  const room = m => cap(m) - (planned[m] || 0);
   const minutes = (it, sets) => sets * (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5);
   const budget = S.sessionMinutes || 75;
   const items = [];
   let total = 0, time = 0;
   const push = (it, sets, extra = {}) => {
     const ex = exInfo(state, it.ex);
-    const rest = ex.rest || (ex.kind === 'comp' ? S.restComp : S.restIso);
+    const rest = restDefault(state, it.ex);
     // baseSets/baseRir: la prescripción sin ajustes del ciclo (descarga, RIR de la semana). Es lo que se guarda en una rutina.
     const fin = { ...it, ...extra, sets, rest, rir: Math.min(4, (it.rir ?? 1) + mi.rirAdj), deload: mi.deload, baseSets: extra.baseSets ?? sets, baseRir: it.rir ?? 1 };
     items.push(fin); add(it, sets); total += sets; time += minutes(it, sets);
@@ -499,9 +514,9 @@ export function planDay(state, dayId, date) {
     if (items.length >= REFERENCE.maxExercises || total >= REFERENCE.maxSets) break;
     if (unavailable.has(it.ex) || items.some(x => x.ex === it.ex)) continue;
     if (HINGE.has(it.ex) && items.some(x => HINGE.has(x.ex))) continue; // peso muerto y rumano: uno solo por día
-    const n = Math.max(0, ...prim(it.ex).map(need));
+    const n = Math.min(...prim(it.ex).map(room));
     if (n < (mi.deload ? 1 : 2)) continue;
-    let sets = Math.max(2, Math.min(it.sets, Math.ceil(n), REFERENCE.maxSets - total));
+    let sets = Math.max(2, Math.min(it.sets, Math.floor(n), REFERENCE.maxSets - total));
     if (mi.deload) sets = Math.max(1, Math.min(sets, Math.ceil(it.sets / 2)));
     if (time + minutes(it, sets) > budget) { sets = Math.floor((budget - time) / (exInfo(state, it.ex).kind === 'comp' ? 3.5 : 2.5)); if (sets < 2) continue; }
     push(it, sets, { baseSets: mi.deload ? it.sets : sets });

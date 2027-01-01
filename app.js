@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.4';
+export const APP_VERSION = '1.0.5';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -292,6 +292,7 @@ async function keepAwake() {
 
 // ---------- temporizador de descanso (B con anillo A; flotante C) ----------
 // Vencimiento absoluto (end) guardado en localStorage: sobrevive a navegar, bloquear la pantalla y recargar.
+let tAdjSave = null;
 const TM = { end: 0, total: 0, label: '', slot: null, exId: null, sessionId: null, mode: 'panel', done: false };
 let AC;
 function ensureAudio() { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch {} }
@@ -761,7 +762,7 @@ function restAverageText(exId) {
   const r = E.restAverage(ST, exId);
   return r.count ? 'Descanso promedio · ' + msShort(r.seconds) + ' (' + plural(r.count, 'descanso', 'descansos') + ')' : 'Descanso promedio · sin mediciones';
 }
-function restFor(exId, it) { const x = E.exInfo(ST, exId); return x.rest || it?.rest || (x.kind === 'comp' ? ST.settings.restComp : ST.settings.restIso); }
+function restFor(exId) { return E.restDefault(ST, exId); }
 function logCtx() {
   const d = UI.draft; const { open, items, it } = findItem(d.slot);
   const ex = E.exInfo(ST, d.exId);
@@ -1610,8 +1611,8 @@ function vAjustes() {
       ${mi.active ? `<p class="tiny">Hoy: ${mi.deload ? 'semana de descarga' : `semana ${mi.week} de ${mi.weeks}, volumen ×${f(mi.mult)}`}.</p>` : ''}</div>
     <div class="card"><h3>Prioridades</h3><p class="sub">Músculos a especializar: +2 series por sesión en sus días.</p><div class="chips">${E.MUSCLES.filter(([m]) => m !== 'abdominales').map(([m, n]) => `<button class="chip s" data-a="priority" data-v="${m}" aria-pressed="${(S.priorities || []).includes(m)}">${n}</button>`).join('')}</div></div>
     <div class="card"><h3>Duración y descansos</h3><div class="chips">${[45, 60, 75, 90, 105].map(m => `<button class="chip s" data-a="minutes" data-v="${m}" aria-pressed="${S.sessionMinutes === m}">${m} min</button>`).join('')}</div>
-      <div class="grid2" style="margin-top:8px"><label class="field"><span class="tiny">Descanso compuestos</span><select data-a="restDef" data-v="restComp">${[90, 120, 150, 180, 240].map(s => `<option value="${s}" ${S.restComp === s ? 'selected' : ''}>${msShort(s)}</option>`).join('')}</select></label>
-      <label class="field"><span class="tiny">Descanso aislamiento</span><select data-a="restDef" data-v="restIso">${[45, 60, 75, 90, 120].map(s => `<option value="${s}" ${S.restIso === s ? 'selected' : ''}>${msShort(s)}</option>`).join('')}</select></label></div></div>
+      <div class="grid2" style="margin-top:8px"><label class="field"><span class="tiny">Descanso músculos grandes</span><select data-a="restDef" data-v="restBig">${[60, 75, 90, 120, 150, 180].map(s => `<option value="${s}" ${(S.restBig ?? 90) === s ? 'selected' : ''}>${msShort(s)}</option>`).join('')}</select></label>
+      <label class="field"><span class="tiny">Descanso músculos chicos</span><select data-a="restDef" data-v="restSmall">${[45, 60, 75, 90, 120].map(s => `<option value="${s}" ${(S.restSmall ?? 60) === s ? 'selected' : ''}>${msShort(s)}</option>`).join('')}</select></label></div></div>
     <div class="card"><h3>Rangos de volumen (series por semana)</h3><div class="grid3">
       <label class="field"><span class="tiny">Bajo debajo de</span><input data-a="range" data-v="rangeLow" inputmode="numeric" value="${S.rangeLow}"></label>
       <label class="field"><span class="tiny">Trabajo desde</span><input data-a="range" data-v="rangeWork" inputmode="numeric" value="${S.rangeWork}"></label>
@@ -1953,7 +1954,8 @@ const A = {
     const total=Math.max(15,Math.min(900,TM.total+delta));
     TM.end=Math.max(Date.now(),TM.end)+(total-TM.total)*1000;
     TM.total=total;
-    // ±15 s afecta solo al descanso en curso: no cambia el valor por defecto del ejercicio.
+    // 1.0.5: el descanso ajustado queda guardado para ese ejercicio y es el que se usa la próxima vez.
+    if (TM.exId) { clearTimeout(tAdjSave); const id = TM.exId, t = total; tAdjSave = setTimeout(() => emit('EX_PREF', { exId: id, rest: t }, { silent: true }).catch(() => {}), 1200); }
     if (TM.end > Date.now()) TM.done = false; persistTimer(); tick(); },
   tSkip: () => { readDraftInputs(); const measured = timerOn() ? recordRest(Date.now()) : Promise.resolve(); stopTimer(); $('#full').className = ''; render(); return measured; },
   tFull: () => { readDraftInputs(); TM.mode = 'full'; persistTimer(); $('#full').className = ''; tick(); },
