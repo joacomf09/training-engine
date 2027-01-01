@@ -9,7 +9,7 @@ import * as L from './library.js';
 import { createLookup } from './lookup.js';
 const LOOKUP = createLookup();
 
-export const APP_VERSION = '1.0.5';
+export const APP_VERSION = '1.0.6';
 const STORE = 'events';
 // ---------- perfiles: sin cuenta (los datos de siempre) o una cuenta por usuario ----------
 // Sin cuenta usa la base 'training-engine' y las claves 'te.*' de siempre: actualizar no mueve nada.
@@ -89,11 +89,30 @@ const LS = {
   get(k) { try { return JSON.parse(localStorage.getItem(lsPrefix(PROFILE) + k) || 'null'); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(lsPrefix(PROFILE) + k) : localStorage.setItem(lsPrefix(PROFILE) + k, JSON.stringify(v)); } catch {} },
 };
+// 1.0.6 · Vibración. Android: navigator.vibrate. iPhone (Safari 18+): el interruptor nativo <input switch> da un pulso
+// del Taptic Engine al activarse; es la única vía en una web app y da un solo tipo de pulso. Los patrones se arman
+// encadenando pulsos. Fuera de un toque del usuario iOS puede no vibrar.
+const HAP = (() => {
+  let lab = null;
+  const one = () => {
+    if (typeof document.createElement !== 'function') return;
+    if (!lab) { lab = document.createElement('label'); lab.setAttribute('aria-hidden', 'true'); lab.style.cssText = 'position:fixed;left:-200px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden';
+      const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1; lab.appendChild(i); document.body.appendChild(lab); }
+    lab.click();
+  };
+  return (n = 1) => {
+    if (prefs().noVibration) return;
+    try { if (navigator.vibrate && !/iP(hone|ad|od)/.test(navigator.userAgent)) return navigator.vibrate(n === 1 ? 12 : Array.from({ length: n * 2 - 1 }, (_, k) => (k % 2 ? 70 : 12)));
+      for (let k = 0; k < n; k++) setTimeout(() => { try { one(); } catch {} }, k * 110); } catch {}
+  };
+})();
 function toast(msg, kind = '', action = null) {
   const t = $('#toast');
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button data-a="${action.a}" data-v="${esc(action.v || '')}">${esc(action.label)}</button>` : ''}`;
-  t.className = 'toast on ' + kind; clearTimeout(toast.t);
-  toast.t = setTimeout(() => { t.className = 'toast ' + kind; }, action ? 3500 : kind === 'pr' ? 2000 : 1500);
+  // 1.0.6: aviso tipo "isla" que nace desde la parte de arriba, al estilo Dynamic Island.
+  t.className = 'toast ' + kind; void t.offsetWidth; t.className = 'toast on ' + kind; clearTimeout(toast.t);
+  if (kind === 'pr') HAP(3);
+  toast.t = setTimeout(() => { t.className = 'toast off ' + kind; }, action ? 3500 : kind === 'pr' ? 2000 : 1500);
 }
 const announce = msg => { const a = $('#announce'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 50); };
 
@@ -352,7 +371,7 @@ function tick() {
   const l = left();
   document.body.classList.toggle("countdown", l>0 && l<=5);
   if (l < -180) { stopTimer(); render(); return; }
-  if (l <= 0 && !TM.done) { TM.done = true; beep(); announce('Descanso terminado. ¡Empieza ya!'); persistTimer(); recordRest(TM.end); render(); showRestBurst(); return; }
+  if (l <= 0 && !TM.done) { TM.done = true; beep(); HAP(2); announce('Descanso terminado. ¡Empieza ya!'); persistTimer(); recordRest(TM.end); render(); showRestBurst(); return; }
   const c = 2 * Math.PI * 54, frac = timerFrac();
   document.querySelectorAll('.ring .arc').forEach(a => a.setAttribute('stroke-dashoffset', (c * (1 - frac)).toFixed(1)));
   document.querySelectorAll('.ring .t').forEach(t => { t.textContent = timerText(); });
@@ -404,6 +423,10 @@ function render() {
   else if (UI.tab === 'hoy' && UI.screen === 'session') { const o = E.openSession(ST); body = o && !o.stale ? vSession(o) : (UI.screen = null, vHoy()); }
   else body = views[UI.tab]();
   $('#app').innerHTML = banner + body;
+  // 1.0.6: al cambiar de pantalla, el contenido entra con un fundido corto (no en cada actualización de la misma pantalla).
+  const key = UI.tab + '|' + (UI.screen || '') + '|' + (UI.draft?.slot ?? '');
+  if (render.k !== undefined && key !== render.k && !prefs().still) { const a = $('#app'); a.classList.remove('enter'); void a.offsetWidth; a.classList.add('enter'); }
+  render.k = key;
   $('#tabs').hidden = !!inLog;
   $('#tabs').innerHTML = [['hoy', 'Hoy'], ['semana', 'Semana'], ['progreso', 'Progreso'], ['cuerpo', 'Cuerpo'], ['ajustes', 'Ajustes']]
     .map(([k, l]) => `<button data-a="tab" data-v="${k}" ${UI.tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">${TAB_ICONS[k]}</svg>${l}</button>`).join('');
@@ -1840,6 +1863,7 @@ const A = {
   hoyDays: () => { UI.hoyDays = !UI.hoyDays; render(); },
   muscleTap: el => openSheet('muscle', { m: el.dataset.v }),
   start: async el => {
+    HAP(1);
     ensureAudio();
     const cur = E.openSession(ST);
     if (cur && !cur.stale) { if (!armed(el, 'Tocá otra vez: cierra la sesión en curso')) return; await emit('SESSION_END', { id: cur.id, note: 'Cerrada al empezar otra' }); }
@@ -1938,6 +1962,7 @@ const A = {
       if (theirs < mine && theirs < (findItem(partner).it.sets || 3)) { goLog(partner); toast('Superserie: ahora ' + E.exInfo(ST, UI.draft.exId).name, '', undo); return; }
     }
     const { it } = findItem(d.slot);
+    HAP(1);
     startRest(wasWarm ? 60 : restFor(d.exId, it), { fromSetId: wasWarm ? null : id, label: nextLabelAfter(open, d.slot, d.exId), slot: d.slot, exId: d.exId, sessionId: open.id });
     render();
   },
@@ -1990,6 +2015,7 @@ const A = {
   // 1.0.2: sentadilla libre ↔ Smith. Cada una guarda su historial. Si la nueva no tiene uno propio, se propone
   // la misma carga en discos: total = carga anterior − barra anterior + barra nueva (barra libre y Smith del gimnasio).
   squatSw: el => {
+    HAP(1);
     const d = UI.draft; if (!d) return; const id = el.dataset.v === 'smith' ? 'sentadilla_smith' : 'sentadilla_libre'; if (d.exId === id) return;
     readDraftInputs(); const g = E.activeGym(ST), barOf = x => x === 'sentadilla_smith' ? (g.smithBar || 0) : (g.bar ?? 20);
     const fromLoad = +d.load || 0, from = d.exId, hadOwn = ST.sets.some(x => x.exId === id && !x.warmup);
@@ -1998,10 +2024,12 @@ const A = {
     render(); toast(id === 'sentadilla_smith' ? `Smith · barra ${f(barOf(id))} kg` : `Barra libre · ${f(barOf(id))} kg`);
   },
   calfKnee: el => {
+    HAP(1);
     const d = UI.draft; if (!d) return; const id = E.CALF_VARIANTS[el.dataset.v]; if (!id || d.exId === id) return;
     readDraftInputs(); initDraft(d.slot, id); render();
   },
   unitSw: async el => {
+    HAP(1);
     const { slot, exId } = UI.draft || {}; if (!exId) return;
     const u = el.dataset.v, gym = ST.settings.activeGym; if (E.exInfo(ST, exId).unit === u) return;
     readDraftInputs();

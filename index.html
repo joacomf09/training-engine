@@ -299,7 +299,7 @@ table.sets .ok{color:var(--hi);font-weight:700}
 .rest .head b{font-family:var(--disp);font-size:1.25rem;text-transform:uppercase;letter-spacing:.04em}
 .rest .ringrow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;align-items:center;margin:8px 0 12px}
 .ringcol{display:flex;flex-direction:column;align-items:center;gap:10px;min-width:0}
-.ringcol .ring{width:100%}
+.ringcol .ring{width:100%;isolation:isolate}
 .ringbtn{width:100%;max-width:200px;min-height:48px;padding:0 8px;font-size:.9375rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .unitsw{display:flex;justify-content:center;gap:0;margin:0 auto 10px;width:max-content;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:99px;overflow:hidden}
 .unitsw button{min-height:36px;min-width:56px;padding:0 14px;background:none;border:0;color:var(--mute);font-weight:600;font-size:.875rem}
@@ -411,9 +411,18 @@ svg .ax{font-size:10px;fill:var(--mute);font-family:var(--text)}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 .banner{background:var(--surface);color:var(--ink);border-radius:var(--r-btn);padding:var(--s3) var(--s4);margin:var(--s2) 0;display:flex;gap:10px;align-items:center;font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
 .banner .btn{min-height:40px;background:var(--accent);color:var(--accent-ink)}
-.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 8px);bottom:auto;text-align:center;width:max-content;transform:translateX(-50%);background:var(--surface-3);color:var(--ink);box-shadow:0 0 0 1px var(--line-strong);padding:10px 12px 10px 16px;border-radius:var(--r-btn);font-weight:600;z-index:30;opacity:0;transition:opacity 150ms ease;pointer-events:none;max-width:min(580px,calc(100vw - 28px));display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.toast.on{opacity:1;pointer-events:auto}
-.toast.pr{box-shadow:0 0 0 1px var(--line-strong),inset 3px 0 0 var(--accent)}
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 8px);bottom:auto;text-align:center;width:max-content;transform:translateX(-50%);background:#000;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.14);border-radius:26px;padding:10px 12px 10px 16px;border-radius:var(--r-btn);font-weight:600;z-index:30;opacity:0;transition:opacity 150ms ease;pointer-events:none;max-width:min(580px,calc(100vw - 28px));display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.toast.on{opacity:1;pointer-events:auto;animation:island-in 340ms cubic-bezier(.2,.9,.25,1.15) both}
+.toast.off{animation:island-out 200ms ease-in both}
+@keyframes island-in{0%{opacity:.4;clip-path:inset(0 calc(50% - 60px) 0 calc(50% - 60px) round 20px);transform:translateX(-50%) translateY(-4px) scale(.92)}60%{opacity:1}100%{opacity:1;clip-path:inset(0 0 0 0 round 26px);transform:translateX(-50%) translateY(0) scale(1)}}
+@keyframes island-out{from{opacity:1;clip-path:inset(0 0 0 0 round 26px)}to{opacity:0;clip-path:inset(0 calc(50% - 60px) 0 calc(50% - 60px) round 20px);transform:translateX(-50%) translateY(-6px) scale(.9)}}
+#app.enter>*{animation:screen-in 240ms cubic-bezier(.2,.8,.2,1) both}
+@keyframes screen-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ringcol .ring::before{content:'';position:absolute;inset:-14%;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 38%,transparent) 0%,transparent 68%);filter:blur(18px);z-index:-1;animation:breathe 3.2s ease-in-out infinite;pointer-events:none}
+.countdown .ringcol .ring::before{animation-duration:1.2s}
+@keyframes breathe{0%,100%{transform:scale(.94);opacity:.55}50%{transform:scale(1.05);opacity:.9}}
+body.still .ringcol .ring::before,body.still #app.enter>*{animation:none}
+.toast.pr{box-shadow:0 10px 30px rgba(0,0,0,.28),inset 0 0 0 1.5px var(--accent)}
 .toast>span{flex:1 1 10rem;min-width:0;overflow-wrap:anywhere}
 .toast button{flex:0 0 auto;max-width:100%;min-height:40px;border-radius:var(--r-input);border:0;background:transparent;color:var(--accent);font-weight:700;padding:8px 12px;line-height:1.2;overflow-wrap:anywhere;margin-inline-start:auto}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:2px max(4px,env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));z-index:10}
